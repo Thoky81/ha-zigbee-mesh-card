@@ -6,7 +6,12 @@ A Home Assistant Lovelace card that draws your Zigbee mesh, **ZHA and Zigbee2MQT
 - **Radial** (Kruh): coordinator in the centre, one ring per hop.
 - **List** (Zoznam): an indented list with LQI bars; works well on a phone.
 
-Each node is coloured by link quality (LQI). Search highlights devices by name or area. Clicking a device shows its model, area, hop count, link LQI and parent, with buttons to collapse its branch or open the HA device page.
+Each node is coloured by link quality (LQI). Search highlights devices by name, area, model or battery type. Clicking a device shows its model, area, hop count, link LQI, battery and parent, with buttons to collapse its branch or open the HA device page.
+
+- **Zoom:** mouse wheel (or trackpad pinch) zooms the tree and radial layouts around the pointer; drag with the mouse to move around. The − / + buttons still work.
+- **Batteries:** the list and the info bar show each battery device's level and the battery it needs (for example `2× AA`, `CR2032`).
+- **Filters:** the *unavailable* and *low battery* chips are toggles. One click shows only those devices plus the path from the coordinator to them, in every layout. Unavailable devices are tinted red.
+- **Height:** in a panel view the card fills the window down to the bottom edge.
 
 ## Installation
 
@@ -25,9 +30,12 @@ type: custom:zigbee-mesh-card
 networks: [zha, z2m]      # or just zha / z2m
 view: tree                # default layout: tree | radial | list
 z2m_base_topic: zigbee2mqtt
-height: 600               # max height of the drawing area, px
+height: auto              # px, 'fill' (stretch to the bottom of the window) or 'auto' (fill in a panel view, else 600 px)
 title: ''                 # default "Zigbee sieť" / "Zigbee mesh"
 language: ''              # sk | en, default = HA language
+battery_library: true     # look up battery types in the Battery Notes library (see below)
+battery_low: 20           # % at or below which a battery counts as low
+wheel_zoom: true          # false = wheel scrolls the page as usual (useful on a normal, scrolling dashboard)
 ```
 
 The layout and network chosen in the card header are remembered per browser (localStorage); the config only sets the default.
@@ -39,6 +47,8 @@ Everything goes through Home Assistant, so the dashboard needs no Zigbee2MQTT to
 - **ZHA:** the `zha/devices` WebSocket command (neighbor tables with relationship and LQI). Loads when the card opens.
 - **Zigbee2MQTT:** the card publishes `<base_topic>/bridge/request/networkmap` (`type: raw`, `routes: false`) with `mqtt.publish` and reads the answer through the WebSocket `mqtt/subscribe` command. Press **Scan** (Skenovať) to run one. A scan takes a few minutes on a large network (about 3 min for about 170 devices). The last result is cached in the browser.
 - Names and areas come from the HA device registry.
+- **Battery level:** the device's own `sensor` with `device_class: battery` (or a battery-low `binary_sensor`).
+- **Battery type:** a [Battery Notes](https://github.com/andrew-codechimp/HA-Battery-Notes) battery-type entity when that integration is set up. Otherwise the card downloads the Battery Notes device library once a week from GitHub (via jsDelivr) and matches manufacturer, model, model ID and hardware version with the same rules Battery Notes uses. Set `battery_library: false` to stay offline.
 
 Both WebSocket commands are **admin only**, so the card shows a notice for non-admin users.
 

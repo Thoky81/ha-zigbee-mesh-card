@@ -8,7 +8,7 @@
  *    A scan takes minutes, so the last result is cached in the browser.
  */
 (() => {
-const VERSION = '1.0.0';
+const VERSION = '1.1.1';
 const TAG = 'zigbee-mesh-card';
 const VIEWS = ['tree', 'radial', 'list'];
 const DEFAULTS = {
@@ -16,9 +16,18 @@ const DEFAULTS = {
   networks: ['zha', 'z2m'],
   view: 'tree',
   z2m_base_topic: 'zigbee2mqtt',
-  height: 600,
+  height: 'auto',          // px, 'fill' (fill the window below the card's top) or 'auto' (fill in a panel view, else 600)
   language: '',
+  battery_library: true,   // look up battery types in the Battery Notes device library when Battery Notes isn't set up
+  battery_low: 20,         // % at or below which a battery counts as low
+  wheel_zoom: true,        // mouse wheel zooms the tree and radial layouts (drag to pan)
 };
+const BATTERY_LIBRARY_URLS = [
+  'https://cdn.jsdelivr.net/gh/andrew-codechimp/HA-Battery-Notes@main/library/library.json',
+  'https://raw.githubusercontent.com/andrew-codechimp/HA-Battery-Notes/main/library/library.json',
+];
+const BATTERY_LIBRARY_TTL_MS = 7 * 24 * 3600 * 1000;
+const ZOOM_MIN = 0.3, ZOOM_MAX = 4;
 const Z2M_SCAN_TIMEOUT_MS = 6 * 60 * 1000;
 const Z2M_REL = {0: 'Parent', 1: 'Child', 2: 'Sibling', 3: 'NoneOfTheAbove', 4: 'PreviousChild'};
 
@@ -35,6 +44,8 @@ const STRINGS = {
     expand: 'Expand', coordinator: 'Coordinator', Router: 'Router', EndDevice: 'End device', Coordinator: 'Coordinator',
     estimate: 'Router paths are estimated from the strongest links; end devices hang under their real parent.',
     error: 'Error', hop: 'hop', hopsN: 'hops', zoomIn: 'Zoom in', zoomOut: 'Zoom out',
+    battery: 'Battery', lowBatt: 'low battery', low: 'low', ok: 'OK',
+    zoomHint: 'Wheel to zoom, drag to move',
   },
   sk: {
     title: 'Zigbee sieť', tree: 'Strom', radial: 'Kruh', list: 'Zoznam',
@@ -48,6 +59,8 @@ const STRINGS = {
     expand: 'Rozbaliť', coordinator: 'koordinátor', Router: 'Router', EndDevice: 'Koncové zariadenie', Coordinator: 'Koordinátor',
     estimate: 'Cesty routerov sú odhadnuté podľa najsilnejších spojení; koncové zariadenia visia pod svojím skutočným rodičom.',
     error: 'Chyba', hop: 'skok', hopsN: 'skoky', zoomIn: 'Priblížiť', zoomOut: 'Oddialiť',
+    battery: 'Batéria', lowBatt: 'so slabou batériou', low: 'slabá', ok: 'OK',
+    zoomHint: 'Koliesko myši zoomuje, ťahaním posúvaš',
   },
 };
 
@@ -234,6 +247,92 @@ function scanZ2m(hass, base, onTick) {
   });
 }
 
+/* ---------------- batteries ---------------- */
+// Level and low flag from the device's own entities (sensor / binary_sensor with device_class battery),
+// battery type from a Battery Notes entity when that integration is set up.
+function batteryIndex(hass) {
+  const out = new Map();
+  const get = (dev) => { if (!out.has(dev)) out.set(dev, {}); return out.get(dev); };
+  for (const e of Object.values(hass.entities || {})) {
+    if (!e.device_id || e.hidden) continue;
+    const st = hass.states?.[e.entity_id];
+    if (!st) continue;
+    if (e.platform === 'battery_notes') {
+      if (/_battery_type$/.test(e.entity_id) && st.state && !['unknown', 'unavailable'].includes(st.state)) {
+        const qty = Number(st.attributes?.battery_quantity) || 1;
+        const type = st.attributes?.battery_type || st.state;
+        get(e.device_id).type = qty > 1 && !/[×x]\s*\d|\d\s*[×x]/i.test(type) ? `${qty}× ${type}` : type;
+      }
+      continue; // Battery Notes' own "battery+" sensor repeats the device's level
+    }
+    if (st.attributes?.device_class !== 'battery') continue;
+    const b = get(e.device_id);
+    if (e.entity_id.startsWith('sensor.')) {
+      const v = parseFloat(st.state);
+      if (Number.isFinite(v) && b.pct == null) b.pct = Math.max(0, Math.min(100, Math.round(v)));
+    } else if (e.entity_id.startsWith('binary_sensor.') && (st.state === 'on' || st.state === 'off')) {
+      b.lowFlag = st.state === 'on';
+    }
+  }
+  return out;
+}
+
+// Battery Notes device library (github.com/andrew-codechimp/HA-Battery-Notes), matched with the same rules
+// Battery Notes uses: manufacturer + model (with its match method), then model_id / hw_version.
+const cf = (s) => (s == null || s === '' ? null : String(s).toLowerCase());
+function indexLibrary(rows) {
+  const by = new Map();
+  for (const [man, m, mm, id, hw, type, qty] of rows) {
+    const k = cf(man);
+    if (!by.has(k)) by.set(k, []);
+    by.get(k).push({m: cf(m), mm, id: cf(id), hw: cf(hw), type, qty: qty || 1});
+  }
+  return by;
+}
+function matchLibrary(idx, dev) {
+  const list = idx && dev && dev.manufacturer && dev.model && idx.get(cf(dev.manufacturer));
+  if (!list) return null;
+  const model = cf(dev.model), mid = cf(dev.model_id), hw = cf(dev.hw_version);
+  let c = list.filter((x) => (x.mm === 'startswith' ? model.startsWith(x.m) : x.mm === 'endswith' ? model.endsWith(x.m)
+    : x.mm === 'contains' ? model.includes(x.m) : model === x.m));
+  if (mid == null && hw == null) c = c.filter((x) => x.id == null && x.hw == null);
+  else {
+    c = c.filter((x) => !(mid == null && x.id != null) && !(hw == null && x.hw != null)
+      && !(mid != null && x.id != null && x.id !== mid) && !(hw != null && x.hw != null && x.hw !== hw));
+  }
+  if (c.length > 1) {
+    const partial = c.filter((x) => (hw != null && x.hw === hw) || (mid != null && x.id === mid));
+    if (partial.length) c = partial;
+    if (c.length > 1) { const full = c.filter((x) => x.id === mid && x.hw === hw); if (full.length) c = full; }
+  }
+  if (!c.length || c.some((x) => x.type !== c[0].type || x.qty !== c[0].qty)) return null;
+  return c[0].qty > 1 ? `${c[0].qty}× ${c[0].type}` : c[0].type;
+}
+let libraryPromise = null; // shared by every card on the page
+function loadBatteryLibrary() {
+  if (libraryPromise) return libraryPromise;
+  const KEY = `${TAG}:battery-library`;
+  libraryPromise = (async () => {
+    try {
+      const c = JSON.parse(store.get(KEY) || 'null');
+      if (c && Date.now() - c.at < BATTERY_LIBRARY_TTL_MS) return indexLibrary(c.rows);
+    } catch (e) { /* stale cache */ }
+    for (const url of BATTERY_LIBRARY_URLS) {
+      try {
+        const r = await fetch(url, {cache: 'no-cache'});
+        if (!r.ok) continue;
+        const lib = await r.json();
+        const rows = (lib.devices || []).map((x) => [x.manufacturer, x.model, x.model_match_method || null,
+          x.model_id || null, x.hw_version || null, x.battery_type, x.battery_quantity || 1]);
+        store.set(KEY, JSON.stringify({at: Date.now(), rows}));
+        return indexLibrary(rows);
+      } catch (e) { /* offline or blocked: try the next URL */ }
+    }
+    return null;
+  })();
+  return libraryPromise;
+}
+
 /* ---------------- card ---------------- */
 const STYLE = `
   :host{display:block;--zmc-good:var(--success-color,#22a06b);--zmc-ok:#8bb93a;--zmc-weak:var(--warning-color,#e2a03f);
@@ -241,7 +340,7 @@ const STYLE = `
     --zmc-router:var(--success-color,#1f9d74);--zmc-end:var(--secondary-text-color,#8a93a6);--zmc-hl:#ffd84d}
   ha-card{display:block;overflow:hidden;color:var(--primary-text-color);container-type:inline-size}
   /* Phone width: drop the room and hop text so device names get the space. */
-  @container (max-width:480px){.list .area,.list .hoptxt{display:none}.list .bar{width:34px}}
+  @container (max-width:480px){.list .area,.list .hoptxt,.list .btype{display:none}.list .bar{width:34px}.list .batt{min-width:58px}}
   .head{display:flex;flex-wrap:wrap;align-items:center;gap:8px;padding:12px 14px 6px}
   .title{font-size:16px;font-weight:500;margin-right:auto}
   .seg{display:inline-flex;border:1px solid var(--divider-color);border-radius:9px;padding:2px;gap:2px}
@@ -255,7 +354,14 @@ const STYLE = `
   .stats{display:flex;flex-wrap:wrap;gap:5px;padding:0 14px 8px}
   .chip{font-size:12px;padding:1px 8px;border-radius:99px;border:1px solid var(--divider-color);color:var(--secondary-text-color);white-space:nowrap}
   .chip b{color:var(--primary-text-color);font-weight:600}
-  .view{overflow:auto;border-top:1px solid var(--divider-color);position:relative}
+  button.chip{background:none;font:inherit;font-size:12px;cursor:pointer;display:inline-flex;align-items:center;gap:4px}
+  button.chip:hover{border-color:var(--secondary-text-color)}
+  button.chip.warn b{color:var(--zmc-bad)}
+  button.chip.on{border-color:var(--zmc-bad);background:color-mix(in srgb,var(--zmc-bad) 14%,transparent);color:var(--primary-text-color)}
+  button.chip.on::after{content:'✕';font-size:10px;opacity:.7}
+  .view{overflow:auto;border-top:1px solid var(--divider-color);position:relative;overscroll-behavior:contain}
+  .view.pan svg{cursor:grab;user-select:none;-webkit-user-select:none}
+  .view.panning svg,.view.panning svg .node{cursor:grabbing}
   .msg{padding:24px 16px;color:var(--secondary-text-color);text-align:center}
   .err{color:var(--error-color)}
   svg text{fill:var(--primary-text-color);font-size:12px}
@@ -267,6 +373,7 @@ const STYLE = `
   .node rect{fill:var(--card-background-color);stroke:var(--divider-color)}
   .node.Coordinator rect{stroke:var(--zmc-coord);stroke-width:2}
   .node.Router rect{stroke:var(--zmc-router)}
+  .node.off rect{fill:color-mix(in srgb,var(--zmc-bad) 13%,var(--card-background-color));stroke:var(--zmc-bad)}
   .node.hl rect{fill:var(--zmc-hl);fill-opacity:.35}
   .node.sel rect{stroke:var(--primary-color);stroke-width:2.5}
   .node.off text{fill:var(--secondary-text-color);text-decoration:line-through}
@@ -274,6 +381,8 @@ const STYLE = `
   .list{padding:6px 8px;font-size:14px}
   .row{display:grid;grid-template-columns:1fr auto;gap:8px;align-items:center;padding:5px 6px;border-radius:8px;cursor:pointer}
   .row:hover{background:var(--secondary-background-color)}
+  .row.off{background:color-mix(in srgb,var(--zmc-bad) 10%,transparent)}
+  .row.off:hover{background:color-mix(in srgb,var(--zmc-bad) 16%,transparent)}
   .row.hl{background:color-mix(in srgb,var(--zmc-hl) 35%,transparent)}
   .row.sel{outline:2px solid var(--primary-color);outline-offset:-2px}
   .nm{display:flex;align-items:center;gap:6px;min-width:0}
@@ -281,6 +390,14 @@ const STYLE = `
   .meta{display:flex;align-items:center;gap:8px;color:var(--secondary-text-color);font-size:12px;white-space:nowrap}
   .bar{width:46px;height:6px;border-radius:3px;background:var(--divider-color);overflow:hidden}
   .bar i{display:block;height:100%}
+  .batt{display:inline-flex;align-items:center;gap:4px;min-width:150px;justify-content:flex-end}
+  .hoptxt{min-width:62px;text-align:right}
+  .lq{min-width:24px;text-align:right}
+  .batt.low{color:var(--zmc-bad);font-weight:600}
+  .btype{color:var(--secondary-text-color);font-weight:400}
+  .bi{flex:none;display:block}
+  .bi .shell{fill:none;stroke:currentColor;opacity:.75}
+  .f-good{fill:var(--zmc-good)}.f-weak{fill:var(--zmc-weak)}.f-bad{fill:var(--zmc-bad)}.f-unknown{fill:var(--zmc-unknown)}
   .tw{width:16px;text-align:center;color:var(--secondary-text-color);user-select:none;flex:none}
   .kids{margin-left:14px;border-left:1px dashed var(--divider-color);padding-left:6px}
   .area{color:var(--secondary-text-color);font-size:12px;white-space:nowrap}
@@ -308,6 +425,7 @@ class ZigbeeMeshCard extends HTMLElement {
     c.networks = (c.networks || []).filter((n) => n === 'zha' || n === 'z2m');
     if (!c.networks.length) throw new Error("networks must include 'zha' and/or 'z2m'");
     if (!VIEWS.includes(c.view)) throw new Error(`view must be one of ${VIEWS.join(', ')}`);
+    if (!['auto', 'fill'].includes(c.height) && !(Number(c.height) > 0)) throw new Error("height must be a number of px, 'auto' or 'fill'");
     this._config = c;
     this._key = `${TAG}:${c.networks.join('+')}:${c.z2m_base_topic}`;
     this._view = store.get(`${this._key}:view`) || c.view;
@@ -318,6 +436,8 @@ class ZigbeeMeshCard extends HTMLElement {
     this._zoom = 1;
     this._collapsed = new Set();
     this._selected = null;
+    this._filter = null; // 'off' (unavailable) | 'low' (low battery)
+    this._keep = null;
     this._data = {};
     this._model = {};
     this._status = {};
@@ -327,10 +447,64 @@ class ZigbeeMeshCard extends HTMLElement {
   set hass(hass) {
     const first = !this._hass;
     this._hass = hass;
-    if (first) { this._renderShell(); this._ensureData(); }
+    if (first) {
+      this._renderShell();
+      this._ensureData();
+      if (this._config.battery_library) {
+        loadBatteryLibrary().then((idx) => {
+          this._lib = idx; this._libTypes = new Map();
+          if (idx) { this._bAt = 0; this._render(); } // drop battery rows cached without types
+        });
+      }
+    }
   }
 
-  getCardSize() { return Math.ceil(this._config.height / 50) + 3; }
+  // HA sets this on cards in a panel view; 'auto' height then fills the window.
+  set isPanel(v) { this._isPanel = !!v; this._fit(); }
+  get isPanel() { return !!this._isPanel; }
+
+  connectedCallback() {
+    this._onResize = this._onResize || (() => this._fit());
+    window.addEventListener('resize', this._onResize);
+    requestAnimationFrame(() => this._fit());
+  }
+  disconnectedCallback() { window.removeEventListener('resize', this._onResize); this._panelSeen = undefined; }
+
+  get _fill() {
+    const h = this._config.height;
+    return h === 'fill' || (h === 'auto' && (this._isPanel || this._inPanelView()));
+  }
+
+  // Newer HA wraps cards in <hui-card>, so isPanel may not reach us: look for the panel view above.
+  _inPanelView() {
+    if (this._panelSeen !== undefined && this.isConnected) return this._panelSeen;
+    let el = this;
+    for (let i = 0; el && i < 40; i++) {
+      if (el.tagName === 'HUI-PANEL-VIEW') return (this._panelSeen = true);
+      el = el.parentNode instanceof ShadowRoot ? el.parentNode.host : el.parentNode;
+    }
+    return this.isConnected ? (this._panelSeen = false) : false;
+  }
+
+  // Fixed height: cap the drawing area. Fill: stretch it to the bottom of the window.
+  _fit() {
+    const view = this.shadowRoot?.getElementById('view');
+    if (!view || !this._config) return;
+    if (!this._fill) {
+      view.style.height = '';
+      view.style.maxHeight = `${Number(this._config.height) || 600}px`;
+      return;
+    }
+    const card = this.shadowRoot.querySelector('ha-card');
+    const vr = view.getBoundingClientRect(), cr = card.getBoundingClientRect();
+    if (!cr.width) return; // not laid out yet; connectedCallback / resize call again
+    const below = cr.bottom - vr.bottom; // info bar + legend under the drawing
+    const h = Math.max(280, Math.floor(window.innerHeight - (vr.top + window.scrollY) - below - 8));
+    view.style.maxHeight = '';
+    view.style.height = `${h}px`;
+  }
+
+  getCardSize() { const h = Number(this._config.height); return h > 0 ? Math.ceil(h / 50) + 3 : 12; }
   getGridOptions() { return {columns: 12, min_columns: 6, rows: 'auto'}; }
 
   get _t() {
@@ -409,7 +583,7 @@ class ZigbeeMeshCard extends HTMLElement {
           <button class="btn" id="refresh"></button>
         </div>
         <div class="stats" id="stats"></div>
-        <div class="view" id="view" style="max-height:${Number(c.height) || 600}px"></div>
+        <div class="view" id="view"></div>
         <div id="info"></div>
         <div class="foot"><div class="legend">
           <span><i class="sw bg-good"></i>≥150</span><span><i class="sw bg-ok"></i>90–149</span>
@@ -431,14 +605,23 @@ class ZigbeeMeshCard extends HTMLElement {
     });
     root.getElementById('q').addEventListener('input', (e) => { this._q = e.target.value.trim().toLowerCase(); this._render(); });
     root.getElementById('refresh').addEventListener('click', () => (this._net === 'zha' ? this._refreshZha() : this._scanZ2m()));
-    root.getElementById('view').addEventListener('click', (e) => this._onViewClick(e));
+    const view = root.getElementById('view');
+    view.addEventListener('click', (e) => this._onViewClick(e));
+    view.addEventListener('wheel', (e) => this._onWheel(e), {passive: false});
+    view.addEventListener('pointerdown', (e) => this._onPointerDown(e));
+    root.getElementById('stats').addEventListener('click', (e) => {
+      const b = e.target.closest('[data-filter]'); if (!b) return;
+      this._filter = this._filter === b.dataset.filter ? null : b.dataset.filter;
+      this._render();
+    });
     root.getElementById('info').addEventListener('click', (e) => this._onInfoClick(e));
   }
 
   /* ----- interaction ----- */
   _onViewClick(e) {
+    if (this._noClick) return; // the press was a drag
     const z = e.target.closest('[data-zoom]');
-    if (z) { this._zoom = Math.min(3, Math.max(0.4, this._zoom * (z.dataset.zoom === 'in' ? 1.25 : 0.8))); return this._render(); }
+    if (z) return this._zoomAt(z.dataset.zoom === 'in' ? 1.25 : 0.8);
     const tw = e.target.closest('.tw');
     const el = e.target.closest('[data-id]');
     if (!el) return;
@@ -457,18 +640,123 @@ class ZigbeeMeshCard extends HTMLElement {
     }
   }
 
+  _onWheel(e) {
+    if (!this._config.wheel_zoom || this._view === 'list' || e.shiftKey) return;
+    if (!this.shadowRoot.querySelector('#view svg.zsvg')) return;
+    e.preventDefault();
+    const dy = e.deltaMode === 1 ? e.deltaY * 16 : e.deltaMode === 2 ? e.deltaY * 400 : e.deltaY;
+    // ctrlKey = trackpad pinch, which sends small deltas
+    this._zoomAt(Math.exp(-dy * (e.ctrlKey ? 0.01 : 0.0015)), e.clientX, e.clientY);
+  }
+
+  // Zoom by factor f, keeping the point under (cx, cy) in place; no re-render.
+  _zoomAt(f, cx, cy) {
+    const view = this.shadowRoot.getElementById('view');
+    const svg = view.querySelector('svg.zsvg');
+    if (!svg) return;
+    const nz = Math.min(ZOOM_MAX, Math.max(ZOOM_MIN, this._zoom * f));
+    if (nz === this._zoom) return;
+    if (cx == null) { const vr = view.getBoundingClientRect(); cx = vr.left + vr.width / 2; cy = vr.top + vr.height / 2; }
+    const r0 = svg.getBoundingClientRect();
+    const fx = (cx - r0.left) / r0.width, fy = (cy - r0.top) / r0.height;
+    this._zoom = nz;
+    svg.setAttribute('width', Math.round(svg.dataset.bw * nz));
+    svg.setAttribute('height', Math.round(svg.dataset.bh * nz));
+    const r1 = svg.getBoundingClientRect();
+    view.scrollLeft += r1.left + fx * r1.width - cx;
+    view.scrollTop += r1.top + fy * r1.height - cy;
+  }
+
+  // Mouse drag pans the drawing (touch keeps native scrolling).
+  _onPointerDown(e) {
+    if (e.pointerType !== 'mouse' || e.button !== 0 || this._view === 'list' || !this._config.wheel_zoom) return;
+    if (e.target.closest('.zoom') || !e.target.closest('svg')) return;
+    const view = this.shadowRoot.getElementById('view');
+    const s = {x: e.clientX, y: e.clientY, l: view.scrollLeft, t: view.scrollTop, moved: false};
+    const move = (ev) => {
+      const dx = ev.clientX - s.x, dy = ev.clientY - s.y;
+      if (!s.moved && Math.abs(dx) + Math.abs(dy) < 5) return;
+      s.moved = true;
+      view.classList.add('panning');
+      view.scrollLeft = s.l - dx;
+      view.scrollTop = s.t - dy;
+    };
+    const up = () => {
+      window.removeEventListener('pointermove', move);
+      window.removeEventListener('pointerup', up);
+      view.classList.remove('panning');
+      if (s.moved) { this._noClick = true; setTimeout(() => { this._noClick = false; }, 0); }
+    };
+    window.addEventListener('pointermove', move);
+    window.addEventListener('pointerup', up);
+    e.preventDefault(); // no text selection while dragging
+  }
+
   _toggle(id) {
     this._collapsed.has(id) ? this._collapsed.delete(id) : this._collapsed.add(id);
     this._render();
   }
 
-  _matches(n) { return !!this._q && [n.name, n.area, n.model].some((v) => v && v.toLowerCase().includes(this._q)); }
+  _matches(n) { return !!this._q && [n.name, n.area, n.model, this._batt(n)?.type].some((v) => v && v.toLowerCase().includes(this._q)); }
   _subtreeMatch(n) { return this._matches(n) || n.children.some((c) => this._subtreeMatch(c)); }
-  _isCollapsed(n) { return this._collapsed.has(n.id) && !(this._q && n.children.some((c) => this._subtreeMatch(c))); }
-  _kids(n) { return this._isCollapsed(n) ? [] : n.children; }
+  _isCollapsed(n) {
+    return this._collapsed.has(n.id) && !(this._q && n.children.some((c) => this._subtreeMatch(c)))
+      && !(this._keep && n.children.some((c) => this._keep.has(c.id)));
+  }
+  _shown(n) { return this._keep ? n.children.filter((c) => this._keep.has(c.id)) : n.children; }
+  _kids(n) { return this._isCollapsed(n) ? [] : this._shown(n); }
+  _flag(n, f = this._filter) { return f === 'off' ? n.available === false : f === 'low' ? !!this._batt(n)?.low : false; }
+
+  // With a filter on, keep only flagged devices and the path from the coordinator to them.
+  _computeKeep(model) {
+    this._keep = null;
+    if (!this._filter) return;
+    const keep = new Set();
+    const walk = (n) => { let k = this._flag(n); for (const c of n.children) if (walk(c)) k = true; if (k) keep.add(n.id); return k; };
+    walk(model.root);
+    model.orphans.forEach((n) => walk(n));
+    if (!keep.size) { this._filter = null; return; }
+    keep.add(model.root.id);
+    this._keep = keep;
+  }
+
+  _batteries() {
+    const now = Date.now();
+    if (!this._bIdx || now - this._bAt > 20000) { this._bIdx = batteryIndex(this._hass); this._bAt = now; this._bMemo = new Map(); }
+    return this._bIdx;
+  }
+  _batt(n) {
+    if (!n.haDevice) return null;
+    this._batteries();
+    if (this._bMemo.has(n.haDevice)) return this._bMemo.get(n.haDevice);
+    const b = this._bIdx.get(n.haDevice);
+    let out = null;
+    if (b && (b.pct != null || b.lowFlag != null || b.type)) {
+      let type = b.type;
+      if (!type && this._lib) {
+        if (!this._libTypes.has(n.haDevice)) this._libTypes.set(n.haDevice, matchLibrary(this._lib, this._hass.devices?.[n.haDevice]));
+        type = this._libTypes.get(n.haDevice);
+      }
+      const low = (b.pct != null && b.pct <= Number(this._config.battery_low)) || b.lowFlag === true;
+      out = {pct: b.pct, lowFlag: b.lowFlag, type, low};
+    }
+    this._bMemo.set(n.haDevice, out);
+    return out;
+  }
+  _battHtml(b, withType = true) {
+    if (!b) return '';
+    const t = this._t;
+    const cls = b.low ? 'bad' : b.pct == null ? 'good' : b.pct <= 50 ? 'weak' : 'good';
+    const w = b.pct == null ? (b.low ? 2.5 : 11) : Math.max(1.5, (11 * b.pct) / 100);
+    const icon = `<svg class="bi" width="17" height="9" viewBox="0 0 17 9"><rect class="shell" x=".5" y=".5" width="14" height="8" rx="1.8"/>
+      <rect x="15" y="2.8" width="1.6" height="3.4" rx=".6" fill="currentColor" opacity=".75"/>
+      <rect class="f-${cls}" x="2" y="2" width="${w.toFixed(1)}" height="5" rx=".8"/></svg>`;
+    const val = b.pct != null ? `${b.pct}%` : b.low ? t.low : t.ok;
+    return `<span class="batt ${b.low ? 'low' : ''}" title="${esc(t.battery + (b.type ? ': ' + b.type : ''))}">${icon}${val}${withType && b.type ? `<span class="btype">· ${esc(b.type)}</span>` : ''}</span>`;
+  }
   _count(n) { return n.children.reduce((s, c) => s + 1 + this._count(c), 0); }
   _color(n) { return n.type === 'Coordinator' ? 'var(--zmc-coord)' : n.type === 'Router' ? 'var(--zmc-router)' : 'var(--zmc-end)'; }
-  _cls(n) { return `node ${n.type} ${this._matches(n) ? 'hl' : ''} ${n.available === false ? 'off' : ''} ${this._selected === n.id ? 'sel' : ''}`; }
+  _cls(n) { return `node ${n.type} ${this._matches(n) || (this._filter === 'low' && this._flag(n)) ? 'hl' : ''} ${n.available === false ? 'off' : ''} ${this._selected === n.id ? 'sel' : ''}`; }
 
   /* ----- render ----- */
   _render() {
@@ -493,17 +781,28 @@ class ZigbeeMeshCard extends HTMLElement {
       return;
     }
     const s = model.stats;
+    const all = [...model.nodes.values()];
+    const nOff = all.filter((n) => this._flag(n, 'off')).length;
+    const nLow = all.filter((n) => this._flag(n, 'low')).length;
+    this._computeKeep(model);
+    const fchip = (f, count, label) => (count || this._filter === f
+      ? `<button class="chip warn ${this._filter === f ? 'on' : ''}" data-filter="${f}"><b>${count}</b> ${label}</button>` : '');
     root.getElementById('stats').innerHTML = `<span class="chip"><b>${s.routers}</b> ${t.routers}</span>
       <span class="chip"><b>${s.endDevices}</b> ${t.endDevices}</span><span class="chip"><b>${s.maxHops}</b> ${t.maxHops}</span>
       <span class="chip"><b>${s.weak}</b> ${t.weak}</span>${s.orphans ? `<span class="chip"><b>${s.orphans}</b> ${t.noParent}</span>` : ''}
+      ${fchip('off', nOff, t.unavailable.toLowerCase())}${fchip('low', nLow, t.lowBatt)}
       ${st.error ? `<span class="chip err">${esc(st.error)}</span>` : ''}`;
     const scroll = [view.scrollLeft, view.scrollTop];
     const html = this._view === 'tree' ? this._renderTree(model) : this._view === 'radial' ? this._renderRadial(model) : this._renderList(model);
-    const zoom = this._view === 'list' ? '' : `<div class="zoom"><button data-zoom="out" title="${t.zoomOut}">−</button><button data-zoom="in" title="${t.zoomIn}">+</button></div>`;
+    const zoom = this._view === 'list' ? '' : `<div class="zoom" title="${this._config.wheel_zoom ? t.zoomHint : ''}"><button data-zoom="out" title="${t.zoomOut}">−</button><button data-zoom="in" title="${t.zoomIn}">+</button></div>`;
+    view.classList.toggle('pan', this._view !== 'list' && !!this._config.wheel_zoom);
     view.innerHTML = zoom + html;
     [view.scrollLeft, view.scrollTop] = scroll;
     this._renderInfo(model);
+    this._fit();
   }
+
+  _orphans(model) { return this._keep ? model.orphans.filter((n) => this._keep.has(n.id)) : model.orphans; }
 
   _renderInfo(model) {
     const t = this._t, el = this.shadowRoot.getElementById('info');
@@ -516,6 +815,7 @@ class ZigbeeMeshCard extends HTMLElement {
       <span>${t[n.type] || esc(n.type)}${n.area ? ' · ' + esc(n.area) : ''}</span>
       ${n.type !== 'Coordinator' ? `<span>${t.hops}: ${n.hops ?? '?'} · ${t.link}: ${n.linkLqi ?? '?'}</span>
         <span class="m">${t.via} ${parent ? esc(parent.name) : t.unknownParent}</span>` : ''}
+      ${this._batt(n) ? this._battHtml(this._batt(n)) : ''}
       ${n.children.length ? `<span class="m">${n.children.length} ${t.connected}</span>` : ''}
       ${n.available === false ? `<span class="err">${t.unavailable}</span>` : ''}
       <span class="acts">
@@ -537,7 +837,8 @@ class ZigbeeMeshCard extends HTMLElement {
     };
     place(model.root, 0);
     const orphanTop = slot * ROW + ROW;
-    model.orphans.forEach((n, i) => pos.set(n.id, {x: COL, y: orphanTop + ROW + i * ROW}));
+    const orphans = this._orphans(model);
+    orphans.forEach((n, i) => pos.set(n.id, {x: COL, y: orphanTop + ROW + i * ROW}));
     const ps = [...pos.values()];
     const w = Math.max(...ps.map((p) => p.x)) + W + PAD * 2;
     const h = Math.max(...ps.map((p) => p.y)) + H + PAD * 2;
@@ -564,11 +865,11 @@ class ZigbeeMeshCard extends HTMLElement {
     };
     walk(model.root);
     let extra = '';
-    if (model.orphans.length) {
-      extra = `<text x="${COL}" y="${orphanTop + ROW - 8}" style="fill:var(--secondary-text-color);font-weight:600">${t.noParentTitle} (${model.orphans.length})</text>`;
-      model.orphans.forEach((n) => (boxes += box(n)));
+    if (orphans.length) {
+      extra = `<text x="${COL}" y="${orphanTop + ROW - 8}" style="fill:var(--secondary-text-color);font-weight:600">${t.noParentTitle} (${orphans.length})</text>`;
+      orphans.forEach((n) => (boxes += box(n)));
     }
-    return `<svg width="${w * Z}" height="${h * Z}" viewBox="${-PAD} ${-PAD} ${w} ${h}">${links}${extra}${boxes}</svg>`;
+    return `<svg class="zsvg" data-bw="${w}" data-bh="${h}" width="${Math.round(w * Z)}" height="${Math.round(h * Z)}" viewBox="${-PAD} ${-PAD} ${w} ${h}">${links}${extra}${boxes}</svg>`;
   }
 
   _renderRadial(model) {
@@ -607,37 +908,42 @@ class ZigbeeMeshCard extends HTMLElement {
       const more = this._isCollapsed(n) && n.children.length ? ` +${this._count(n)}` : '';
       const label = n.type === 'Coordinator' ? '' : `<text transform="rotate(${flip ? deg + 180 : deg})" x="${flip ? -(p.r + 10) : p.r + 10}" y="4"
         text-anchor="${flip ? 'end' : 'start'}" style="font-size:11px">${esc(fit(n.name, 26) + more)}</text>`;
-      const hl = this._matches(n) || this._selected === n.id;
+      const hl = this._matches(n) || this._selected === n.id || (this._filter === 'low' && this._flag(n));
       dots += `<g class="${this._cls(n)}" data-id="${esc(n.id)}">
         ${hl ? `<circle cx="${x1}" cy="${y1}" r="${r + 6}" fill="${this._selected === n.id ? 'var(--primary-color)' : 'var(--zmc-hl)'}" opacity=".45"/>` : ''}
+        ${n.available === false ? `<circle cx="${x1}" cy="${y1}" r="${r + 4}" fill="var(--zmc-bad)" fill-opacity=".18" stroke="var(--zmc-bad)" stroke-width="1.5"/>` : ''}
         <circle cx="${x1}" cy="${y1}" r="${r}" fill="${this._color(n)}" stroke="var(--card-background-color)" stroke-width="2"/>${label}
         <title>${esc(n.name)}</title></g>`;
     };
     walk(model.root);
     const size = R * 2;
-    const px = Math.round(Math.min(size, 900) * this._zoom);
-    return `<svg width="${px}" height="${px}" viewBox="${-R} ${-R} ${size} ${size}" style="display:block;margin:auto">${rings}${links}${dots}</svg>
-      ${model.orphans.length ? `<div class="grp">${t.noParentTitle} (${model.orphans.length}): <span style="font-weight:400">${model.orphans.map((n) => esc(n.name)).join(', ')}</span></div>` : ''}`;
+    const base = Math.min(size, 900);
+    const px = Math.round(base * this._zoom);
+    const orphans = this._orphans(model);
+    return `<svg class="zsvg" data-bw="${base}" data-bh="${base}" width="${px}" height="${px}" viewBox="${-R} ${-R} ${size} ${size}" style="display:block;margin:auto">${rings}${links}${dots}</svg>
+      ${orphans.length ? `<div class="grp">${t.noParentTitle} (${orphans.length}): <span style="font-weight:400">${orphans.map((n) => esc(n.name)).join(', ')}</span></div>` : ''}`;
   }
 
   _renderList(model) {
     const t = this._t;
     const row = (n) => {
-      const kids = n.children.length;
+      const shown = this._shown(n);
+      const kids = shown.length;
       const open = !this._isCollapsed(n);
       const pct = n.linkLqi != null ? Math.round((n.linkLqi / 255) * 100) : 0;
-      return `<div class="row ${this._matches(n) ? 'hl' : ''} ${this._selected === n.id ? 'sel' : ''}" data-id="${esc(n.id)}">
+      return `<div class="row ${this._matches(n) ? 'hl' : ''} ${n.available === false ? 'off' : ''} ${this._selected === n.id ? 'sel' : ''}" data-id="${esc(n.id)}">
           <div class="nm"><span class="tw">${kids ? (open ? '▾' : '▸') : ''}</span>
             <i class="dot" style="background:${this._color(n)}${n.type === 'EndDevice' ? ';width:7px;height:7px' : ''}"></i>
             <span class="t" ${n.available === false ? 'style="text-decoration:line-through;color:var(--secondary-text-color)"' : ''}>${esc(n.name)}</span>
             ${n.area ? `<span class="area">${esc(n.area)}</span>` : ''}${kids ? `<span class="badge">${kids}</span>` : ''}</div>
           <div class="meta">${n.type !== 'Coordinator'
-            ? `<span class="hoptxt">${n.hops ?? '?'} ${n.hops === 1 ? t.hop : t.hopsN} ·</span> ${n.linkLqi ?? '–'}<span class="bar"><i class="bg-${lqiClass(n.linkLqi)}" style="width:${pct}%"></i></span>`
+            ? `${this._battHtml(this._batt(n))}<span class="hoptxt">${n.hops ?? '?'} ${n.hops === 1 ? t.hop : t.hopsN} ·</span><span class="lq">${n.linkLqi ?? '–'}</span><span class="bar"><i class="bg-${lqiClass(n.linkLqi)}" style="width:${pct}%"></i></span>`
             : t.coordinator}</div>
-        </div>${kids && open ? `<div class="kids">${n.children.map(row).join('')}</div>` : ''}`;
+        </div>${kids && open ? `<div class="kids">${shown.map(row).join('')}</div>` : ''}`;
     };
+    const orphans = this._orphans(model);
     return `<div class="list">${row(model.root)}
-      ${model.orphans.length ? `<div class="grp">${t.noParentTitle} (${model.orphans.length})</div>${model.orphans.map(row).join('')}` : ''}</div>`;
+      ${orphans.length ? `<div class="grp">${t.noParentTitle} (${orphans.length})</div>${orphans.map(row).join('')}` : ''}</div>`;
   }
 }
 

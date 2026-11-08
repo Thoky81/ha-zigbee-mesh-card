@@ -36,7 +36,22 @@
 <script>
 // Minimal fake hass: zha/devices, mqtt/subscribe + mqtt.publish answering with the saved Z2M map.
 const subs = [];
+// Fake battery entities for battery-powered devices (level is a stable pseudo-random number per device).
+const entities = {}, states = {};
+const battDevs = new Set(FIXTURE.zha.filter((d) => /battery/i.test(d.power_source || '')).map((d) => d.device_reg_id));
+for (const n of FIXTURE.z2m.nodes) {
+  if (!/battery/i.test(n.powerSource || '')) continue;
+  const d = Object.values(FIXTURE.devices).find((x) => (x.identifiers || []).some((i) => i[1] === 'zigbee2mqtt_' + n.ieeeAddr));
+  if (d) battDevs.add(d.id);
+}
+[...battDevs].forEach((dev, i) => {
+  const id = `sensor.test_battery_${i}`;
+  const pct = (dev.charCodeAt(0) * 37 + dev.charCodeAt(5) * 11) % 101;
+  entities[id] = {entity_id: id, device_id: dev, platform: 'zha'};
+  states[id] = {entity_id: id, state: String(pct), attributes: {device_class: 'battery', unit_of_measurement: '%'}};
+});
 const hass = {
+  entities, states,
   language: 'sk', locale: { language: 'sk' },
   devices: FIXTURE.devices, areas: FIXTURE.areas,
   callWS: async (msg) => {
@@ -60,8 +75,19 @@ function mount(id, config) {
   el.hass = hass;
   document.getElementById(id).appendChild(el);
 }
-mount('wide', { networks: ['zha', 'z2m'], view: 'tree', height: 650 });
-mount('phone', { networks: 'zha', view: 'list', height: 500, title: 'ZHA sieť' });
+if (location.search.includes('panel')) {
+  // Like an HA panel view: one card, isPanel set, height 'auto' should fill the window.
+  document.querySelector('.grid').innerHTML = '<div id="panel"></div>';
+  document.body.style.padding = '0';
+  const el = document.createElement('zigbee-mesh-card');
+  el.setConfig({ networks: ['zha', 'z2m'], view: 'list' });
+  el.hass = hass;
+  el.isPanel = true;
+  document.getElementById('panel').appendChild(el);
+} else {
+  mount('wide', { networks: ['zha', 'z2m'], view: 'tree', height: 650 });
+  mount('phone', { networks: 'zha', view: 'list', height: 500, title: 'ZHA sieť' });
+}
 </script>
 </body>
 </html>

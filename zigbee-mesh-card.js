@@ -8,7 +8,7 @@
  *    A scan takes minutes, so the last result is cached in the browser.
  */
 (() => {
-const VERSION = '1.1.1';
+const VERSION = '1.1.3';
 const TAG = 'zigbee-mesh-card';
 const VIEWS = ['tree', 'radial', 'list'];
 const DEFAULTS = {
@@ -44,7 +44,7 @@ const STRINGS = {
     expand: 'Expand', coordinator: 'Coordinator', Router: 'Router', EndDevice: 'End device', Coordinator: 'Coordinator',
     estimate: 'Router paths are estimated from the strongest links; end devices hang under their real parent.',
     error: 'Error', hop: 'hop', hopsN: 'hops', zoomIn: 'Zoom in', zoomOut: 'Zoom out',
-    battery: 'Battery', lowBatt: 'low battery', low: 'low', ok: 'OK',
+    battery: 'Battery', lowBatt: 'low battery', low: 'low', ok: 'OK', lastKnown: 'last known value', noValue: 'no value',
     zoomHint: 'Wheel to zoom, drag to move',
   },
   sk: {
@@ -59,7 +59,7 @@ const STRINGS = {
     expand: 'Rozbaliť', coordinator: 'koordinátor', Router: 'Router', EndDevice: 'Koncové zariadenie', Coordinator: 'Koordinátor',
     estimate: 'Cesty routerov sú odhadnuté podľa najsilnejších spojení; koncové zariadenia visia pod svojím skutočným rodičom.',
     error: 'Chyba', hop: 'skok', hopsN: 'skoky', zoomIn: 'Priblížiť', zoomOut: 'Oddialiť',
-    battery: 'Batéria', lowBatt: 'so slabou batériou', low: 'slabá', ok: 'OK',
+    battery: 'Batéria', lowBatt: 'so slabou batériou', low: 'slabá', ok: 'OK', lastKnown: 'posledná známa hodnota', noValue: 'bez hodnoty',
     zoomHint: 'Koliesko myši zoomuje, ťahaním posúvaš',
   },
 };
@@ -141,7 +141,7 @@ function buildTree(net) {
   for (const n of nodes.values()) {
     if (n === root) continue;
     const p = n.parent && nodes.get(n.parent);
-    if (p) p.children.push(n); else orphans.push(n);
+    if (p) p.children.push(n); else { n.orphan = true; orphans.push(n); }
   }
   const setHops = (n, h) => { n.hops = h; n.children.forEach((c) => setHops(c, h + 1)); };
   setHops(root, 0);
@@ -270,6 +270,7 @@ function batteryIndex(hass) {
     if (e.entity_id.startsWith('sensor.')) {
       const v = parseFloat(st.state);
       if (Number.isFinite(v) && b.pct == null) b.pct = Math.max(0, Math.min(100, Math.round(v)));
+      else if (!Number.isFinite(v) && !b.sensor) b.sensor = e.entity_id; // unavailable now: last known value comes from history
     } else if (e.entity_id.startsWith('binary_sensor.') && (st.state === 'on' || st.state === 'off')) {
       b.lowFlag = st.state === 'on';
     }
@@ -357,10 +358,13 @@ const STYLE = `
   button.chip{background:none;font:inherit;font-size:12px;cursor:pointer;display:inline-flex;align-items:center;gap:4px}
   button.chip:hover{border-color:var(--secondary-text-color)}
   button.chip.warn b{color:var(--zmc-bad)}
-  button.chip.on{border-color:var(--zmc-bad);background:color-mix(in srgb,var(--zmc-bad) 14%,transparent);color:var(--primary-text-color)}
+  button.chip.on{border-color:var(--primary-color);background:color-mix(in srgb,var(--primary-color) 14%,transparent);color:var(--primary-text-color)}
+  button.chip.warn.on{border-color:var(--zmc-bad);background:color-mix(in srgb,var(--zmc-bad) 14%,transparent)}
   button.chip.on::after{content:'✕';font-size:10px;opacity:.7}
   .view{overflow:auto;border-top:1px solid var(--divider-color);position:relative;overscroll-behavior:contain}
-  .view.pan svg{cursor:grab;user-select:none;-webkit-user-select:none}
+  .view.pan svg{cursor:grab}
+  .view.panning{user-select:none;-webkit-user-select:none}
+  svg text{user-select:text;-webkit-user-select:text}
   .view.panning svg,.view.panning svg .node{cursor:grabbing}
   .msg{padding:24px 16px;color:var(--secondary-text-color);text-align:center}
   .err{color:var(--error-color)}
@@ -395,6 +399,8 @@ const STYLE = `
   .lq{min-width:24px;text-align:right}
   .batt.low{color:var(--zmc-bad);font-weight:600}
   .btype{color:var(--secondary-text-color);font-weight:400}
+  .batt.stale{color:var(--secondary-text-color);font-style:italic;font-weight:400}
+  .batt.stale .bi{opacity:.55}
   .bi{flex:none;display:block}
   .bi .shell{fill:none;stroke:currentColor;opacity:.75}
   .f-good{fill:var(--zmc-good)}.f-weak{fill:var(--zmc-weak)}.f-bad{fill:var(--zmc-bad)}.f-unknown{fill:var(--zmc-unknown)}
@@ -436,7 +442,7 @@ class ZigbeeMeshCard extends HTMLElement {
     this._zoom = 1;
     this._collapsed = new Set();
     this._selected = null;
-    this._filter = null; // 'off' (unavailable) | 'low' (low battery)
+    this._filter = null; // see _flag: router | end | far | weak | orphan | off | low
     this._keep = null;
     this._data = {};
     this._model = {};
@@ -620,6 +626,7 @@ class ZigbeeMeshCard extends HTMLElement {
   /* ----- interaction ----- */
   _onViewClick(e) {
     if (this._noClick) return; // the press was a drag
+    if (String(this.shadowRoot.getSelection?.() || window.getSelection() || '').trim()) return; // finished selecting text
     const z = e.target.closest('[data-zoom]');
     if (z) return this._zoomAt(z.dataset.zoom === 'in' ? 1.25 : 0.8);
     const tw = e.target.closest('.tw');
@@ -671,6 +678,7 @@ class ZigbeeMeshCard extends HTMLElement {
   _onPointerDown(e) {
     if (e.pointerType !== 'mouse' || e.button !== 0 || this._view === 'list' || !this._config.wheel_zoom) return;
     if (e.target.closest('.zoom') || !e.target.closest('svg')) return;
+    if (e.target.closest('.node, text')) return; // drag on a device or label selects text
     const view = this.shadowRoot.getElementById('view');
     const s = {x: e.clientX, y: e.clientY, l: view.scrollLeft, t: view.scrollTop, moved: false};
     const move = (ev) => {
@@ -705,7 +713,20 @@ class ZigbeeMeshCard extends HTMLElement {
   }
   _shown(n) { return this._keep ? n.children.filter((c) => this._keep.has(c.id)) : n.children; }
   _kids(n) { return this._isCollapsed(n) ? [] : this._shown(n); }
-  _flag(n, f = this._filter) { return f === 'off' ? n.available === false : f === 'low' ? !!this._batt(n)?.low : false; }
+  _flag(n, f = this._filter) {
+    switch (f) {
+      case 'router': return n.type === 'Router';
+      case 'end': return n.type === 'EndDevice';
+      case 'far': return n.type !== 'Coordinator' && n.hops === this._maxHops;
+      case 'weak': return n.type !== 'Coordinator' && n.linkLqi != null && n.linkLqi < 50;
+      case 'orphan': return !!n.orphan;
+      case 'off': return n.available === false;
+      case 'low': return !!this._batt(n)?.low;
+      default: return false;
+    }
+  }
+  // Filters where the matching devices get the yellow highlight (the others show only matches anyway).
+  _hlFlag(n) { return ['far', 'weak', 'low'].includes(this._filter) && this._flag(n); }
 
   // With a filter on, keep only flagged devices and the path from the coordinator to them.
   _computeKeep(model) {
@@ -722,7 +743,10 @@ class ZigbeeMeshCard extends HTMLElement {
 
   _batteries() {
     const now = Date.now();
-    if (!this._bIdx || now - this._bAt > 20000) { this._bIdx = batteryIndex(this._hass); this._bAt = now; this._bMemo = new Map(); }
+    if (!this._bIdx || now - this._bAt > 20000) {
+      this._bIdx = batteryIndex(this._hass); this._bAt = now; this._bMemo = new Map();
+      this._fetchLastKnown([...this._bIdx.values()].map((b) => b.sensor).filter(Boolean));
+    }
     return this._bIdx;
   }
   _batt(n) {
@@ -731,32 +755,67 @@ class ZigbeeMeshCard extends HTMLElement {
     if (this._bMemo.has(n.haDevice)) return this._bMemo.get(n.haDevice);
     const b = this._bIdx.get(n.haDevice);
     let out = null;
-    if (b && (b.pct != null || b.lowFlag != null || b.type)) {
+    if (b && (b.pct != null || b.lowFlag != null || b.type || b.sensor)) {
       let type = b.type;
       if (!type && this._lib) {
         if (!this._libTypes.has(n.haDevice)) this._libTypes.set(n.haDevice, matchLibrary(this._lib, this._hass.devices?.[n.haDevice]));
         type = this._libTypes.get(n.haDevice);
       }
-      const low = (b.pct != null && b.pct <= Number(this._config.battery_low)) || b.lowFlag === true;
-      out = {pct: b.pct, lowFlag: b.lowFlag, type, low};
+      const last = b.pct == null && b.sensor ? this._lastKnown?.get(b.sensor) : null;
+      const pct = b.pct ?? last?.pct ?? null;
+      const low = (pct != null && pct <= Number(this._config.battery_low)) || b.lowFlag === true;
+      out = {pct, lowFlag: b.lowFlag, type, low, stale: last ? last.when : (b.pct == null && b.sensor ? 'none' : null)};
     }
     this._bMemo.set(n.haDevice, out);
     return out;
   }
+  // Last numeric battery level (30 days back) for battery sensors that are unavailable right now.
+  async _fetchLastKnown(ids) {
+    this._lastKnown = this._lastKnown || new Map();
+    this._lkAsked = this._lkAsked || new Set();
+    const todo = ids.filter((id) => !this._lkAsked.has(id));
+    if (!todo.length) return;
+    todo.forEach((id) => this._lkAsked.add(id));
+    try {
+      const res = await this._hass.callWS({
+        type: 'history/history_during_period', entity_ids: todo,
+        start_time: new Date(Date.now() - 30 * 24 * 3600 * 1000).toISOString(),
+        minimal_response: true, no_attributes: true, significant_changes_only: false, include_start_time_state: true,
+      });
+      let found = false;
+      for (const id of todo) {
+        const rows = res?.[id] || [];
+        for (let i = rows.length - 1; i >= 0; i--) {
+          const v = parseFloat(rows[i].s ?? rows[i].state);
+          if (!Number.isFinite(v)) continue;
+          const ts = rows[i].lu ?? rows[i].lc;
+          const when = ts != null ? ts * 1000 : Date.parse(rows[i].last_updated || rows[i].last_changed);
+          this._lastKnown.set(id, {pct: Math.max(0, Math.min(100, Math.round(v))), when});
+          found = true;
+          break;
+        }
+      }
+      if (found) { this._bAt = 0; this._render(); }
+    } catch (e) { /* no history access: show the type only */ }
+  }
+
   _battHtml(b, withType = true) {
     if (!b) return '';
     const t = this._t;
-    const cls = b.low ? 'bad' : b.pct == null ? 'good' : b.pct <= 50 ? 'weak' : 'good';
-    const w = b.pct == null ? (b.low ? 2.5 : 11) : Math.max(1.5, (11 * b.pct) / 100);
+    const cls = b.stale === 'none' ? 'unknown' : b.low ? 'bad' : b.pct == null ? 'good' : b.pct <= 50 ? 'weak' : 'good';
+    const w = b.stale === 'none' ? 0 : b.pct == null ? (b.low ? 2.5 : 11) : Math.max(1.5, (11 * b.pct) / 100);
     const icon = `<svg class="bi" width="17" height="9" viewBox="0 0 17 9"><rect class="shell" x=".5" y=".5" width="14" height="8" rx="1.8"/>
       <rect x="15" y="2.8" width="1.6" height="3.4" rx=".6" fill="currentColor" opacity=".75"/>
       <rect class="f-${cls}" x="2" y="2" width="${w.toFixed(1)}" height="5" rx=".8"/></svg>`;
-    const val = b.pct != null ? `${b.pct}%` : b.low ? t.low : t.ok;
-    return `<span class="batt ${b.low ? 'low' : ''}" title="${esc(t.battery + (b.type ? ': ' + b.type : ''))}">${icon}${val}${withType && b.type ? `<span class="btype">· ${esc(b.type)}</span>` : ''}</span>`;
+    const val = b.pct != null ? `${b.pct}%` : b.stale === 'none' ? '–' : b.low ? t.low : t.ok;
+    let title = t.battery + (b.type ? ': ' + b.type : '');
+    if (b.stale === 'none') title += ` (${t.noValue})`;
+    else if (b.stale) title += ` (${t.lastKnown}, ${new Date(b.stale).toLocaleString(this._hass.locale?.language)})`;
+    return `<span class="batt ${b.low ? 'low' : ''} ${b.stale ? 'stale' : ''}" title="${esc(title)}">${icon}${val}${withType && b.type ? `<span class="btype">· ${esc(b.type)}</span>` : ''}</span>`;
   }
   _count(n) { return n.children.reduce((s, c) => s + 1 + this._count(c), 0); }
   _color(n) { return n.type === 'Coordinator' ? 'var(--zmc-coord)' : n.type === 'Router' ? 'var(--zmc-router)' : 'var(--zmc-end)'; }
-  _cls(n) { return `node ${n.type} ${this._matches(n) || (this._filter === 'low' && this._flag(n)) ? 'hl' : ''} ${n.available === false ? 'off' : ''} ${this._selected === n.id ? 'sel' : ''}`; }
+  _cls(n) { return `node ${n.type} ${this._matches(n) || this._hlFlag(n) ? 'hl' : ''} ${n.available === false ? 'off' : ''} ${this._selected === n.id ? 'sel' : ''}`; }
 
   /* ----- render ----- */
   _render() {
@@ -782,15 +841,15 @@ class ZigbeeMeshCard extends HTMLElement {
     }
     const s = model.stats;
     const all = [...model.nodes.values()];
-    const nOff = all.filter((n) => this._flag(n, 'off')).length;
-    const nLow = all.filter((n) => this._flag(n, 'low')).length;
+    this._maxHops = s.maxHops;
+    const count = (f) => all.filter((n) => this._flag(n, f)).length;
     this._computeKeep(model);
-    const fchip = (f, count, label) => (count || this._filter === f
-      ? `<button class="chip warn ${this._filter === f ? 'on' : ''}" data-filter="${f}"><b>${count}</b> ${label}</button>` : '');
-    root.getElementById('stats').innerHTML = `<span class="chip"><b>${s.routers}</b> ${t.routers}</span>
-      <span class="chip"><b>${s.endDevices}</b> ${t.endDevices}</span><span class="chip"><b>${s.maxHops}</b> ${t.maxHops}</span>
-      <span class="chip"><b>${s.weak}</b> ${t.weak}</span>${s.orphans ? `<span class="chip"><b>${s.orphans}</b> ${t.noParent}</span>` : ''}
-      ${fchip('off', nOff, t.unavailable.toLowerCase())}${fchip('low', nLow, t.lowBatt)}
+    // Every chip is a filter toggle: show only those devices plus the path from the coordinator to them.
+    const fchip = (f, n, label, warn = false) => (n || this._filter === f
+      ? `<button class="chip ${warn ? 'warn' : ''} ${this._filter === f ? 'on' : ''}" data-filter="${f}"><b>${n}</b> ${label}</button>` : '');
+    root.getElementById('stats').innerHTML = `${fchip('router', s.routers, t.routers)}${fchip('end', s.endDevices, t.endDevices)}
+      ${s.maxHops ? fchip('far', s.maxHops, t.maxHops) : ''}${fchip('weak', s.weak, t.weak)}${fchip('orphan', s.orphans, t.noParent)}
+      ${fchip('off', count('off'), t.unavailable.toLowerCase(), true)}${fchip('low', count('low'), t.lowBatt, true)}
       ${st.error ? `<span class="chip err">${esc(st.error)}</span>` : ''}`;
     const scroll = [view.scrollLeft, view.scrollTop];
     const html = this._view === 'tree' ? this._renderTree(model) : this._view === 'radial' ? this._renderRadial(model) : this._renderList(model);
@@ -908,7 +967,7 @@ class ZigbeeMeshCard extends HTMLElement {
       const more = this._isCollapsed(n) && n.children.length ? ` +${this._count(n)}` : '';
       const label = n.type === 'Coordinator' ? '' : `<text transform="rotate(${flip ? deg + 180 : deg})" x="${flip ? -(p.r + 10) : p.r + 10}" y="4"
         text-anchor="${flip ? 'end' : 'start'}" style="font-size:11px">${esc(fit(n.name, 26) + more)}</text>`;
-      const hl = this._matches(n) || this._selected === n.id || (this._filter === 'low' && this._flag(n));
+      const hl = this._matches(n) || this._selected === n.id || this._hlFlag(n);
       dots += `<g class="${this._cls(n)}" data-id="${esc(n.id)}">
         ${hl ? `<circle cx="${x1}" cy="${y1}" r="${r + 6}" fill="${this._selected === n.id ? 'var(--primary-color)' : 'var(--zmc-hl)'}" opacity=".45"/>` : ''}
         ${n.available === false ? `<circle cx="${x1}" cy="${y1}" r="${r + 4}" fill="var(--zmc-bad)" fill-opacity=".18" stroke="var(--zmc-bad)" stroke-width="1.5"/>` : ''}

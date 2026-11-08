@@ -8,9 +8,11 @@ A Home Assistant Lovelace card that draws your Zigbee mesh, **ZHA and Zigbee2MQT
 
 Each node is coloured by link quality (LQI). Search highlights devices by name, area, model or battery type. Clicking a device shows its model, area, hop count, link LQI, battery and parent, with buttons to collapse its branch or open the HA device page.
 
-- **Zoom:** mouse wheel (or trackpad pinch) zooms the tree and radial layouts around the pointer; drag with the mouse to move around. The − / + buttons still work.
+- **Zoom:** mouse wheel (or trackpad pinch) zooms the tree and radial layouts around the pointer; drag the background with the mouse to move around. The − / + buttons still work.
 - **Batteries:** the list and the info bar show each battery device's level and the battery it needs (for example `2× AA`, `CR2032`).
-- **Filters:** the *unavailable* and *low battery* chips are toggles. One click shows only those devices plus the path from the coordinator to them, in every layout. Unavailable devices are tinted red.
+- **Filters:** every chip under the search box is a toggle (routers, end devices, max hops, weak links, no parent, unavailable, low battery). One click shows only those devices plus the path from the coordinator to them, in every layout. Unavailable devices are tinted red.
+- **Unavailable battery devices** show their last known level from history (greyed out; the tooltip has the date).
+- **Copying text:** drag across a device name to select it; drag on the empty background to pan.
 - **Height:** in a panel view the card fills the window down to the bottom edge.
 
 ## Installation

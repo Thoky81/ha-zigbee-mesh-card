@@ -48,7 +48,7 @@ for (const n of FIXTURE.z2m.nodes) {
   const id = `sensor.test_battery_${i}`;
   const pct = (dev.charCodeAt(0) * 37 + dev.charCodeAt(5) * 11) % 101;
   entities[id] = {entity_id: id, device_id: dev, platform: 'zha'};
-  states[id] = {entity_id: id, state: String(pct), attributes: {device_class: 'battery', unit_of_measurement: '%'}};
+  states[id] = {entity_id: id, state: i === 0 ? 'unavailable' : String(pct), attributes: {device_class: 'battery', unit_of_measurement: '%'}};
 });
 const hass = {
   entities, states,
@@ -56,6 +56,10 @@ const hass = {
   devices: FIXTURE.devices, areas: FIXTURE.areas,
   callWS: async (msg) => {
     if (msg.type === 'zha/devices') { await new Promise((r) => setTimeout(r, 300)); return FIXTURE.zha; }
+    if (msg.type === 'history/history_during_period') {
+      // The first test battery went unavailable after reporting 4% two days ago.
+      return Object.fromEntries(msg.entity_ids.map((id) => [id, [{s: '6', lu: Date.now() / 1000 - 5 * 86400}, {s: '4', lu: Date.now() / 1000 - 2 * 86400}, {s: 'unavailable', lu: Date.now() / 1000 - 86400}]]));
+    }
     throw Object.assign(new Error('unknown command'), { code: 'unknown_command' });
   },
   callService: async (domain, service, data) => {

@@ -1,0 +1,318 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Zigbee Mesh Ideas</title>
+<style>
+  :root {
+    --bg: #f4f5f7; --card: #ffffff; --text: #1d2330; --muted: #6b7385; --line: #d9dde5;
+    --accent: #3b6fd8; --coord: #3b6fd8; --router: #1f9d74; --end: #8a93a6;
+    --good: #22a06b; --ok: #8bb93a; --weak: #e2a03f; --bad: #d9534f; --unknown: #a3a9b7;
+    --hl: #ffd84d;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root:not([data-theme="light"]) {
+      --bg: #12151b; --card: #1b1f27; --text: #e6e9ef; --muted: #8f97a8; --line: #2c323d;
+      --accent: #6c9cff; --coord: #6c9cff; --router: #38c08f; --end: #8f97a8;
+      --good: #3ccf8e; --ok: #a5d65a; --weak: #f0b35a; --bad: #ff6b66; --unknown: #6b7385;
+      --hl: #c9a227;
+    }
+  }
+  :root[data-theme="dark"] {
+    --bg: #12151b; --card: #1b1f27; --text: #e6e9ef; --muted: #8f97a8; --line: #2c323d;
+    --accent: #6c9cff; --coord: #6c9cff; --router: #38c08f; --end: #8f97a8;
+    --good: #3ccf8e; --ok: #a5d65a; --weak: #f0b35a; --bad: #ff6b66; --unknown: #6b7385;
+    --hl: #c9a227;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--text); font: 14px/1.4 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; }
+  header { padding: 20px 16px 8px; max-width: 1400px; margin: 0 auto; }
+  h1 { margin: 0 0 4px; font-size: 22px; }
+  .sub { color: var(--muted); margin: 0; }
+  main { max-width: 1400px; margin: 0 auto; padding: 8px 16px 40px; }
+  .toolbar { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin: 12px 0; }
+  .seg { display: inline-flex; background: var(--card); border: 1px solid var(--line); border-radius: 10px; padding: 3px; }
+  .seg button { border: 0; background: transparent; color: var(--text); padding: 6px 12px; border-radius: 7px; cursor: pointer; font: inherit; }
+  .seg button.on { background: var(--accent); color: #fff; }
+  .seg button:disabled { opacity: .4; cursor: not-allowed; }
+  input[type=search] { flex: 1 1 200px; min-width: 160px; max-width: 320px; padding: 7px 10px; border-radius: 10px; border: 1px solid var(--line); background: var(--card); color: var(--text); font: inherit; }
+  .card { background: var(--card); border: 1px solid var(--line); border-radius: 14px; padding: 14px; }
+  .card-head { display: flex; flex-wrap: wrap; gap: 6px 16px; align-items: baseline; margin-bottom: 10px; }
+  .card-head h2 { margin: 0; font-size: 16px; }
+  .idea-note { color: var(--muted); font-size: 13px; margin: 0 0 10px; }
+  .stats { display: flex; flex-wrap: wrap; gap: 6px; }
+  .chip { font-size: 12px; padding: 2px 8px; border-radius: 99px; background: var(--bg); border: 1px solid var(--line); color: var(--muted); white-space: nowrap; }
+  .chip b { color: var(--text); font-weight: 600; }
+  .legend { display: flex; flex-wrap: wrap; gap: 10px; font-size: 12px; color: var(--muted); margin-top: 10px; }
+  .legend span { display: inline-flex; align-items: center; gap: 5px; }
+  .sw { width: 18px; height: 3px; border-radius: 2px; display: inline-block; }
+  .dot { width: 10px; height: 10px; border-radius: 50%; display: inline-block; }
+  .scroll { overflow: auto; max-height: 75vh; border-radius: 10px; }
+  svg text { fill: var(--text); font-size: 12px; }
+  .link { fill: none; stroke-width: 2; }
+  .good { stroke: var(--good); } .ok { stroke: var(--ok); } .weak { stroke: var(--weak); } .bad { stroke: var(--bad); } .unknown { stroke: var(--unknown); stroke-dasharray: 4 3; }
+  .bg-good { background: var(--good); } .bg-ok { background: var(--ok); } .bg-weak { background: var(--weak); } .bg-bad { background: var(--bad); } .bg-unknown { background: var(--unknown); }
+  .node rect { fill: var(--card); stroke: var(--line); }
+  .node.Coordinator rect { stroke: var(--coord); stroke-width: 2; }
+  .node.Router rect { stroke: var(--router); }
+  .node.hl rect { fill: var(--hl); fill-opacity: .35; }
+  .node.off text { fill: var(--muted); text-decoration: line-through; }
+  .node .lqi { fill: var(--muted); font-size: 11px; }
+  .node { cursor: default; }
+  .node.Router, .node.Coordinator { cursor: pointer; }
+  .tip { position: fixed; pointer-events: none; background: var(--card); color: var(--text); border: 1px solid var(--line); border-radius: 10px; padding: 8px 10px; font-size: 12px; box-shadow: 0 6px 20px rgba(0,0,0,.18); display: none; z-index: 10; max-width: 280px; }
+  .tip b { display: block; font-size: 13px; margin-bottom: 2px; }
+  .tip .m { color: var(--muted); }
+  /* List idea */
+  .list { font-size: 14px; }
+  .row { display: grid; grid-template-columns: 1fr auto; gap: 8px; align-items: center; padding: 5px 6px; border-radius: 8px; position: relative; }
+  .row:hover { background: var(--bg); }
+  .row.hl { background: color-mix(in srgb, var(--hl) 35%, transparent); }
+  .row .nm { display: flex; align-items: center; gap: 6px; min-width: 0; }
+  .row .nm span.t { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .row .meta { display: flex; align-items: center; gap: 8px; color: var(--muted); font-size: 12px; white-space: nowrap; }
+  .bar { width: 46px; height: 6px; border-radius: 3px; background: var(--line); overflow: hidden; }
+  .bar i { display: block; height: 100%; }
+  .tw { width: 16px; text-align: center; color: var(--muted); cursor: pointer; user-select: none; flex: none; }
+  .kids { margin-left: 14px; border-left: 1px dashed var(--line); padding-left: 6px; }
+  .orph h3 { font-size: 13px; color: var(--muted); margin: 14px 0 4px; font-weight: 600; }
+  .area { color: var(--muted); font-size: 12px; }
+  .badge { font-size: 10px; padding: 1px 5px; border-radius: 4px; border: 1px solid var(--line); color: var(--muted); }
+  footer { color: var(--muted); font-size: 12px; margin-top: 14px; }
+</style>
+</head>
+<body>
+<header>
+  <h1>Zigbee mesh: three layout ideas</h1>
+  <p class="sub">Snapshot of your ZHA and Z2M networks (8 Nov 2026). Pick a layout and a network, hover a device for details, click a router to collapse it.</p>
+</header>
+<main>
+  <div class="toolbar">
+    <div class="seg" id="ideaSeg">
+      <button data-idea="tree" class="on">A · Tree</button>
+      <button data-idea="radial">B · Radial</button>
+      <button data-idea="list">C · List</button>
+    </div>
+    <div class="seg" id="netSeg">
+      <button data-net="zha" class="on">ZHA</button>
+      <button data-net="z2m">Z2M</button>
+    </div>
+    <input type="search" id="q" placeholder="Find a device or room…">
+  </div>
+  <section class="card">
+    <div class="card-head"><h2 id="title"></h2><div class="stats" id="stats"></div></div>
+    <p class="idea-note" id="note"></p>
+    <div class="scroll" id="view"></div>
+    <div class="legend">
+      <span><i class="sw bg-good"></i>LQI ≥ 150</span>
+      <span><i class="sw bg-ok"></i>90–149</span>
+      <span><i class="sw bg-weak"></i>50–89</span>
+      <span><i class="sw bg-bad"></i>&lt; 50</span>
+      <span><i class="dot" style="background:var(--coord)"></i>Coordinator</span>
+      <span><i class="dot" style="background:var(--router)"></i>Router</span>
+      <span><i class="dot" style="background:var(--end)"></i>End device</span>
+    </div>
+  </section>
+  <footer id="foot"></footer>
+</main>
+<div class="tip" id="tip"></div>
+
+<script src="../data/mesh-data.js"></script>
+<script src="mesh-tree.js"></script>
+<script>
+const NOTES = {
+  tree: "Coordinator on the left, routers in the middle, end devices on the right. Line colour shows link quality. Best on a wide dashboard panel.",
+  radial: "Coordinator in the centre; each ring is one more hop away. Compact, shows at a glance how deep the mesh goes. Fits a square card.",
+  list: "Indented tree like a file explorer, with an LQI bar per device. Works on a phone; expand and collapse routers.",
+};
+const state = { idea: "tree", net: "zha", q: "", collapsed: new Set() };
+const $ = (id) => document.getElementById(id);
+const esc = (s) => String(s ?? "").replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+let model = null;
+
+function matches(n) {
+  if (!state.q) return false;
+  const q = state.q.toLowerCase();
+  return [n.name, n.area, n.model].some((v) => v && v.toLowerCase().includes(q));
+}
+function subtreeHasMatch(n) { return matches(n) || n.children.some(subtreeHasMatch); }
+function isCollapsed(n) { return state.collapsed.has(n.id) && !(state.q && n.children.some(subtreeHasMatch)); }
+function visibleChildren(n) { return isCollapsed(n) ? [] : n.children; }
+
+function tipHtml(n) {
+  const parent = n.parent && model.nodes.get(n.parent);
+  return `<b>${esc(n.name)}</b>
+    <div class="m">${esc([n.vendor, n.model].filter(Boolean).join(" · "))}</div>
+    <div>${esc(n.type)}${n.area ? " · " + esc(n.area) : ""}</div>
+    ${n.type !== "Coordinator" ? `<div>Hops: ${n.hops ?? "?"} · Link LQI: ${n.linkLqi ?? "?"}</div>
+    <div class="m">via ${parent ? esc(parent.name) : "unknown parent"}</div>` : ""}
+    ${n.children.length ? `<div class="m">${n.children.length} connected device(s)</div>` : ""}
+    ${n.available === false ? `<div style="color:var(--bad)">Unavailable</div>` : ""}`;
+}
+function bindTips(container) {
+  const tip = $("tip");
+  container.querySelectorAll("[data-id]").forEach((el) => {
+    const n = model.nodes.get(el.dataset.id);
+    el.addEventListener("mousemove", (e) => {
+      tip.innerHTML = tipHtml(n); tip.style.display = "block";
+      const x = Math.min(e.clientX + 14, innerWidth - tip.offsetWidth - 8);
+      const y = Math.min(e.clientY + 14, innerHeight - tip.offsetHeight - 8);
+      tip.style.left = x + "px"; tip.style.top = y + "px";
+    });
+    el.addEventListener("mouseleave", () => (tip.style.display = "none"));
+    if (n.children.length) el.addEventListener("click", () => {
+      state.collapsed.has(n.id) ? state.collapsed.delete(n.id) : state.collapsed.add(n.id);
+      render();
+    });
+  });
+}
+const fit = (s, max) => (s.length > max ? s.slice(0, max - 1) + "…" : s);
+
+/* ---------- Idea A: horizontal tree ---------- */
+function renderTree() {
+  const COL = 245, ROW = 30, W = 205, H = 24, PAD = 12;
+  let slot = 0; const pos = new Map();
+  const place = (n, depth) => {
+    const kids = visibleChildren(n);
+    kids.forEach((c) => place(c, depth + 1));
+    const y = kids.length ? (pos.get(kids[0].id).y + pos.get(kids[kids.length - 1].id).y) / 2 : slot++ * ROW;
+    pos.set(n.id, { x: depth * COL, y });
+  };
+  place(model.root, 0);
+  // Orphans in their own column group under the tree.
+  const orphanTop = slot * ROW + (model.orphans.length ? ROW : 0);
+  model.orphans.forEach((n, i) => pos.set(n.id, { x: COL, y: orphanTop + ROW + i * ROW }));
+  const maxX = Math.max(...[...pos.values()].map((p) => p.x)) + W + PAD * 2;
+  const maxY = Math.max(...[...pos.values()].map((p) => p.y)) + H + PAD * 2;
+  let links = "", boxes = "";
+  const walk = (n) => {
+    const p = pos.get(n.id);
+    for (const c of visibleChildren(n)) {
+      const q = pos.get(c.id);
+      const x1 = p.x + W, y1 = p.y + H / 2, x2 = q.x, y2 = q.y + H / 2, mx = (x1 + x2) / 2;
+      links += `<path class="link ${MeshTree.lqiClass(c.linkLqi)}" d="M${x1},${y1} C${mx},${y1} ${mx},${y2} ${x2},${y2}"/>`;
+      walk(c);
+    }
+    boxes += nodeBox(n, p);
+  };
+  const nodeBox = (n, p) => {
+    const more = isCollapsed(n) && n.children.length ? ` +${countDesc(n)}` : "";
+    const label = fit(n.name, more ? 19 : 23) + more;
+    const dot = n.type === "Coordinator" ? "var(--coord)" : n.type === "Router" ? "var(--router)" : "var(--end)";
+    return `<g class="node ${n.type} ${matches(n) ? "hl" : ""} ${n.available === false ? "off" : ""}" data-id="${esc(n.id)}" transform="translate(${p.x},${p.y})">
+      <rect width="${W}" height="${H}" rx="7"/>
+      <circle cx="12" cy="${H / 2}" r="${n.type === "EndDevice" ? 3.5 : 5}" fill="${dot}"/>
+      <text x="22" y="${H / 2 + 4}">${esc(label)}</text>
+      ${n.linkLqi != null ? `<text class="lqi" x="${W - 6}" y="${H / 2 + 4}" text-anchor="end">${n.linkLqi}</text>` : ""}
+    </g>`;
+  };
+  walk(model.root);
+  let orphanBlock = "";
+  if (model.orphans.length) {
+    orphanBlock = `<text x="${COL}" y="${orphanTop + ROW - 6}" style="fill:var(--muted);font-weight:600">No known parent (${model.orphans.length})</text>`;
+    model.orphans.forEach((n) => (boxes += nodeBox(n, pos.get(n.id))));
+  }
+  $("view").innerHTML = `<svg width="${maxX}" height="${maxY + ROW}" viewBox="${-PAD} ${-PAD} ${maxX} ${maxY + ROW}">${links}${orphanBlock}${boxes}</svg>`;
+  bindTips($("view"));
+}
+function countDesc(n) { return n.children.reduce((s, c) => s + 1 + countDesc(c), 0); }
+
+/* ---------- Idea B: radial ---------- */
+function renderRadial() {
+  const RING = 120;
+  const leaves = (n) => { const k = visibleChildren(n); return k.length ? k.reduce((s, c) => s + leaves(c), 0) : 1; };
+  const depthOf = (n) => { const k = visibleChildren(n); return k.length ? 1 + Math.max(...k.map(depthOf)) : 0; };
+  const maxDepth = depthOf(model.root);
+  const R = Math.max(1, maxDepth) * RING + 150;
+  const pos = new Map();
+  const place = (n, a0, a1, depth) => {
+    const a = (a0 + a1) / 2;
+    pos.set(n.id, { a, r: depth * RING, depth });
+    const total = leaves(n); let cur = a0;
+    for (const c of visibleChildren(n)) { const span = ((a1 - a0) * leaves(c)) / total; place(c, cur, cur + span, depth + 1); cur += span; }
+  };
+  place(model.root, 0, Math.PI * 2, 0);
+  const xy = (p) => [Math.cos(p.a - Math.PI / 2) * p.r, Math.sin(p.a - Math.PI / 2) * p.r];
+  let rings = "", links = "", dots = "";
+  for (let i = 1; i <= maxDepth; i++) rings += `<circle r="${i * RING}" fill="none" stroke="var(--line)" stroke-dasharray="3 5"/><text x="4" y="${-i * RING - 4}" style="fill:var(--muted);font-size:11px">${i} hop${i > 1 ? "s" : ""}</text>`;
+  const walk = (n) => {
+    const p = pos.get(n.id); const [x1, y1] = xy(p);
+    for (const c of visibleChildren(n)) {
+      const q = pos.get(c.id); const [x2, y2] = xy(q);
+      // Curve through the parent's ring angle for a tidy radial look.
+      const mid = { a: q.a, r: p.r }; const [mx, my] = xy(mid);
+      links += `<path class="link ${MeshTree.lqiClass(c.linkLqi)}" d="M${x1},${y1} Q${mx},${my} ${x2},${y2}"/>`;
+      walk(c);
+    }
+    const [x, y] = xy(p);
+    const col = n.type === "Coordinator" ? "var(--coord)" : n.type === "Router" ? "var(--router)" : "var(--end)";
+    const r = n.type === "Coordinator" ? 11 : n.type === "Router" ? 7 : 4.5;
+    const deg = (p.a * 180) / Math.PI - 90; const flip = deg > 90 && deg < 270;
+    const more = isCollapsed(n) && n.children.length ? ` +${countDesc(n)}` : "";
+    const label = n.type === "Coordinator" ? "" : `<text transform="rotate(${flip ? deg + 180 : deg})" x="${flip ? -(p.r + 10) : p.r + 10}" y="4" text-anchor="${flip ? "end" : "start"}" style="font-size:11px">${esc(fit(n.name, 26) + more)}</text>`;
+    dots += `<g class="node ${n.type} ${matches(n) ? "hl" : ""} ${n.available === false ? "off" : ""}" data-id="${esc(n.id)}">
+      ${matches(n) ? `<circle cx="${x}" cy="${y}" r="${r + 6}" fill="var(--hl)" opacity=".6"/>` : ""}
+      <circle cx="${x}" cy="${y}" r="${r}" fill="${col}" stroke="var(--card)" stroke-width="2"/>${label}</g>`;
+  };
+  walk(model.root);
+  const size = R * 2;
+  $("view").innerHTML = `<svg width="${Math.min(size, 1300)}" height="${Math.min(size, 1300)}" viewBox="${-R} ${-R} ${size} ${size}" style="display:block;margin:auto;max-width:100%;height:auto">${rings}${links}${dots}</svg>
+    ${model.orphans.length ? `<p class="idea-note">No known parent: ${model.orphans.map((n) => esc(n.name)).join(", ")}</p>` : ""}`;
+  bindTips($("view"));
+}
+
+/* ---------- Idea C: list ---------- */
+function renderList() {
+  const row = (n) => {
+    const kids = n.children.length;
+    const open = !isCollapsed(n);
+    const cls = MeshTree.lqiClass(n.linkLqi);
+    const pct = n.linkLqi != null ? Math.round((n.linkLqi / 255) * 100) : 0;
+    const col = n.type === "Coordinator" ? "var(--coord)" : n.type === "Router" ? "var(--router)" : "var(--end)";
+    return `<div class="row ${matches(n) ? "hl" : ""}" data-id="${esc(n.id)}">
+        <div class="nm"><span class="tw">${kids ? (open ? "▾" : "▸") : ""}</span>
+          <i class="dot" style="background:${col}${n.type === "EndDevice" ? ";width:7px;height:7px" : ""}"></i>
+          <span class="t" ${n.available === false ? 'style="text-decoration:line-through;color:var(--muted)"' : ""}>${esc(n.name)}</span>
+          ${n.area ? `<span class="area">${esc(n.area)}</span>` : ""}
+          ${kids ? `<span class="badge">${kids}</span>` : ""}</div>
+        <div class="meta">${n.type !== "Coordinator" ? `${n.hops ?? "?"} hop · <span>${n.linkLqi ?? "–"}</span><span class="bar"><i class="bg-${cls}" style="width:${pct}%"></i></span>` : "coordinator"}</div>
+      </div>${kids && open ? `<div class="kids">${n.children.map(row).join("")}</div>` : ""}`;
+  };
+  $("view").innerHTML = `<div class="list">${row(model.root)}
+    ${model.orphans.length ? `<div class="orph"><h3>No known parent (${model.orphans.length})</h3>${model.orphans.map(row).join("")}</div>` : ""}</div>`;
+  bindTips($("view"));
+}
+
+function render() {
+  const net = window.MESH_DATA?.[state.net];
+  $("title").textContent = state.net === "zha" ? "ZHA network" : "Zigbee2MQTT network";
+  $("note").textContent = NOTES[state.idea];
+  if (!net) { $("view").innerHTML = `<p class="idea-note">No ${state.net.toUpperCase()} data yet.</p>`; $("stats").innerHTML = ""; return; }
+  const s = model.stats;
+  $("stats").innerHTML = `<span class="chip"><b>${s.routers}</b> routers</span><span class="chip"><b>${s.endDevices}</b> end devices</span>
+    <span class="chip"><b>${s.maxHops}</b> max hops</span><span class="chip"><b>${s.weak}</b> weak links</span>
+    ${s.orphans ? `<span class="chip"><b>${s.orphans}</b> no parent</span>` : ""}`;
+  ({ tree: renderTree, radial: renderRadial, list: renderList })[state.idea]();
+  $("foot").textContent = `Data fetched ${net.fetched ? new Date(net.fetched).toLocaleString() : "—"}. Router paths are estimated from the strongest links; end-device parents come from the routers' child tables.`;
+}
+function loadNet() {
+  const net = window.MESH_DATA?.[state.net];
+  model = net ? MeshTree.buildTree(net) : null;
+  state.collapsed.clear();
+  render();
+}
+$("ideaSeg").addEventListener("click", (e) => {
+  const b = e.target.closest("button"); if (!b) return;
+  state.idea = b.dataset.idea; $("ideaSeg").querySelectorAll("button").forEach((x) => x.classList.toggle("on", x === b)); render();
+});
+$("netSeg").addEventListener("click", (e) => {
+  const b = e.target.closest("button"); if (!b || b.disabled) return;
+  state.net = b.dataset.net; $("netSeg").querySelectorAll("button").forEach((x) => x.classList.toggle("on", x === b)); loadNet();
+});
+$("q").addEventListener("input", (e) => { state.q = e.target.value.trim(); render(); });
+if (!window.MESH_DATA?.z2m) { const b = $("netSeg").querySelector('[data-net="z2m"]'); b.disabled = true; b.title = "Z2M map not fetched yet"; }
+loadNet();
+</script>
+</body>
+</html>

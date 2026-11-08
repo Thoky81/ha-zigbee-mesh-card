@@ -1,0 +1,4 @@
+# Real device names and addresses from the home network: keep local.
+data/
+*.token
+.DS_Store

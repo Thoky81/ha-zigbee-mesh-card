@@ -1,0 +1,67 @@
+<!DOCTYPE html>
+<html lang="sk">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Zigbee Mesh Card Test</title>
+<style>
+  /* A few HA theme variables so the card looks as it does in HA. */
+  :root {
+    --primary-color: #03a9f4; --text-primary-color: #fff; --primary-text-color: #212121; --secondary-text-color: #727272;
+    --card-background-color: #fff; --secondary-background-color: #f2f2f2; --divider-color: rgba(0,0,0,.12);
+    --success-color: #43a047; --warning-color: #ffa600; --error-color: #db4437; --disabled-text-color: #bdbdbd;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root:not([data-theme="light"]) {
+      --primary-text-color: #e1e1e1; --secondary-text-color: #9b9b9b; --card-background-color: #1c1c1c;
+      --secondary-background-color: #282828; --divider-color: rgba(225,225,225,.12);
+    }
+  }
+  body { margin: 0; padding: 16px; background: var(--secondary-background-color); font-family: -apple-system, Roboto, sans-serif; }
+  ha-card { display: block; background: var(--card-background-color); border-radius: 12px; box-shadow: 0 1px 3px rgba(0,0,0,.15); }
+  .grid { display: grid; gap: 16px; grid-template-columns: minmax(0, 1fr); max-width: 1200px; margin: auto; }
+  .phone { max-width: 390px; }
+  h2 { font-size: 14px; color: var(--secondary-text-color); margin: 8px 0 0; }
+</style>
+</head>
+<body>
+<div class="grid">
+  <h2>Full width, both networks (Z2M scan is simulated: 4 s)</h2>
+  <div id="wide"></div>
+  <h2>Phone width, ZHA only, list layout by default</h2>
+  <div id="phone" class="phone"></div>
+</div>
+<script src="data/fixture.js"></script>
+<script src="zigbee-mesh-card.js"></script>
+<script>
+// Minimal fake hass: zha/devices, mqtt/subscribe + mqtt.publish answering with the saved Z2M map.
+const subs = [];
+const hass = {
+  language: 'sk', locale: { language: 'sk' },
+  devices: FIXTURE.devices, areas: FIXTURE.areas,
+  callWS: async (msg) => {
+    if (msg.type === 'zha/devices') { await new Promise((r) => setTimeout(r, 300)); return FIXTURE.zha; }
+    throw Object.assign(new Error('unknown command'), { code: 'unknown_command' });
+  },
+  callService: async (domain, service, data) => {
+    if (domain === 'mqtt' && service === 'publish' && data.topic.endsWith('/bridge/request/networkmap')) {
+      const { transaction } = JSON.parse(data.payload);
+      setTimeout(() => subs.forEach((s) => s.topic.endsWith('/bridge/response/networkmap') &&
+        s.cb({ topic: s.topic, payload: JSON.stringify({ status: 'ok', transaction, data: { type: 'raw', routes: false, value: FIXTURE.z2m } }) })), 4000);
+    }
+  },
+  connection: {
+    subscribeMessage: async (cb, msg) => { const s = { cb, topic: msg.topic }; subs.push(s); return () => subs.splice(subs.indexOf(s), 1); },
+  },
+};
+function mount(id, config) {
+  const el = document.createElement('zigbee-mesh-card');
+  el.setConfig(config);
+  el.hass = hass;
+  document.getElementById(id).appendChild(el);
+}
+mount('wide', { networks: ['zha', 'z2m'], view: 'tree', height: 650 });
+mount('phone', { networks: 'zha', view: 'list', height: 500, title: 'ZHA sieť' });
+</script>
+</body>
+</html>

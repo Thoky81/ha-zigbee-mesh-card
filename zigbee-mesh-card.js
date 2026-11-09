@@ -8,7 +8,7 @@
  *    A scan takes minutes, so the last result is cached in the browser.
  */
 (() => {
-const VERSION = '1.1.3';
+const VERSION = '1.1.4';
 const TAG = 'zigbee-mesh-card';
 const VIEWS = ['tree', 'radial', 'list'];
 const DEFAULTS = {
@@ -105,7 +105,8 @@ function buildTree(net) {
   for (const e of pair.values()) {
     if (!ROUTERISH.has(nodes.get(e.a).type) || !ROUTERISH.has(nodes.get(e.b).type)) continue;
     const q = linkLqi(e.a, e.b);
-    const cost = 1 + (255 - q) / 100;
+    // Weak links cost much more than an extra hop (LQI 33 direct ≈ 8.7, two hops at 150 + 86 ≈ 8.2).
+    const cost = 1 + ((255 - q) / 80) ** 2;
     addAdj(e.a, e.b, cost, q);
     addAdj(e.b, e.a, cost, q);
   }
@@ -125,6 +126,17 @@ function buildTree(net) {
         child.linkLqi = q;
       }
     }
+  }
+  // Where the device's own routing table names its next hop to the coordinator (ZHA), draw that real
+  // path instead of the LQI guess, unless it would form a loop or not reach the coordinator.
+  for (const n of nodes.values()) {
+    if (n === root || !n.nextHop || n.nextHop === n.parent) continue;
+    const nh = nodes.get(n.nextHop);
+    if (!nh || nh === n || !ROUTERISH.has(nh.type)) continue;
+    let p = nh, ok = false;
+    const seen = new Set([n.id]);
+    while (p && !seen.has(p.id)) { if (p === root) { ok = true; break; } seen.add(p.id); p = p.parent ? nodes.get(p.parent) : null; }
+    if (ok) { n.parent = nh.id; n.linkLqi = linkLqi(n.id, nh.id); }
   }
   for (const e of pair.values()) {
     for (const r of e.rels) {
@@ -183,6 +195,11 @@ const areaName = (hass, id) => (id && hass.areas?.[id]?.name) || null;
 
 async function loadZha(hass) {
   const devs = await hass.callWS({type: 'zha/devices'});
+  const byNwk = new Map(devs.map((d) => [Number(d.nwk), d.ieee]));
+  const nextHop = (d) => {
+    const r = (d.routes || []).find((x) => Number(x.dest_nwk) === 0 && x.route_status === 'Active');
+    return r ? byNwk.get(Number(r.next_hop)) || null : null;
+  };
   return {
     source: 'zha',
     fetched: new Date().toISOString(),
@@ -191,7 +208,7 @@ async function loadZha(hass) {
       return {
         id: d.ieee, name: reg.name_by_user || d.user_given_name || reg.name || d.name,
         model: d.model, vendor: d.manufacturer, type: d.device_type, available: d.available,
-        area: areaName(hass, reg.area_id || d.area_id), haDevice: d.device_reg_id,
+        area: areaName(hass, reg.area_id || d.area_id), haDevice: d.device_reg_id, nextHop: nextHop(d),
         neighbors: (d.neighbors || []).map((n) => ({id: n.ieee, rel: n.relationship, lqi: Number(n.lqi)})),
       };
     }),
@@ -370,6 +387,8 @@ const STYLE = `
   .err{color:var(--error-color)}
   svg text{fill:var(--primary-text-color);font-size:12px}
   .link{fill:none;stroke-width:2}
+  text.rl{font-size:11px;paint-order:stroke;stroke:var(--card-background-color,#fff);stroke-width:3px;stroke-linejoin:round}
+  .offdot{background:color-mix(in srgb,var(--zmc-bad) 18%,transparent);box-shadow:inset 0 0 0 1.5px var(--zmc-bad)}
   .good{stroke:var(--zmc-good)}.ok{stroke:var(--zmc-ok)}.weak{stroke:var(--zmc-weak)}.bad{stroke:var(--zmc-bad)}
   .unknown{stroke:var(--zmc-unknown);stroke-dasharray:4 3}
   .bg-good{background:var(--zmc-good)}.bg-ok{background:var(--zmc-ok)}.bg-weak{background:var(--zmc-weak)}.bg-bad{background:var(--zmc-bad)}.bg-unknown{background:var(--zmc-unknown)}
@@ -592,11 +611,12 @@ class ZigbeeMeshCard extends HTMLElement {
         <div class="view" id="view"></div>
         <div id="info"></div>
         <div class="foot"><div class="legend">
-          <span><i class="sw bg-good"></i>≥150</span><span><i class="sw bg-ok"></i>90–149</span>
+          <span>LQI</span><span><i class="sw bg-good"></i>≥150</span><span><i class="sw bg-ok"></i>90–149</span>
           <span><i class="sw bg-weak"></i>50–89</span><span><i class="sw bg-bad"></i>&lt;50</span>
           <span><i class="dot" style="background:var(--zmc-coord)"></i>${t.Coordinator}</span>
           <span><i class="dot" style="background:var(--zmc-router)"></i>${t.Router}</span>
           <span><i class="dot" style="background:var(--zmc-end);width:7px;height:7px"></i>${t.EndDevice}</span>
+          <span><i class="dot offdot"></i>${t.unavailable}</span>
         </div><div id="fetched"></div></div>
       </ha-card>`;
     const root = this.shadowRoot;
@@ -932,24 +952,51 @@ class ZigbeeMeshCard extends HTMLElement {
   }
 
   _renderRadial(model) {
-    const t = this._t, RING = 120;
+    const t = this._t, MAXC = 26;
+    if (!this._mctx) this._mctx = document.createElement('canvas').getContext('2d');
+    const mctx = this._mctx;
+    mctx.font = `11px ${getComputedStyle(this).fontFamily || 'sans-serif'}`;
+    const tw = (s) => mctx.measureText(s).width;
+    const fitPx = (s, max) => {
+      if (tw(s) <= max) return s;
+      while (s.length > 4 && tw(s + '…') > max) s = s.slice(0, -1);
+      return s.trimEnd() + '…';
+    };
     const leaves = (n) => { const k = this._kids(n); return k.length ? k.reduce((s, c) => s + leaves(c), 0) : 1; };
     const depthOf = (n) => { const k = this._kids(n); return k.length ? 1 + Math.max(...k.map(depthOf)) : 0; };
     const maxDepth = depthOf(model.root);
-    const R = Math.max(1, maxDepth) * RING + 160;
     const pos = new Map();
     const place = (n, a0, a1, depth) => {
-      pos.set(n.id, {a: (a0 + a1) / 2, r: depth * RING});
+      pos.set(n.id, {a: (a0 + a1) / 2, d: depth});
       const total = leaves(n);
       let cur = a0;
       for (const c of this._kids(n)) { const span = ((a1 - a0) * leaves(c)) / total; place(c, cur, cur + span, depth + 1); cur += span; }
     };
     place(model.root, 0, Math.PI * 2, 0);
+    // Labels point outwards, so a label on an inner ring must end before the next ring. Each ring gap is
+    // sized for the widest label just inside it (measured, at most INNER px); only wider names are shortened.
+    // Ring 1 is made large enough that neighbouring labels near the coordinator do not touch.
+    const INNER = 150, OUTER = 180, PADL = 26;
+    const moreTxt = (n) => (this._isCollapsed(n) && n.children.length ? ` +${this._count(n)}` : '');
+    const labelOf = (n) => fit(n.name, MAXC) + moreTxt(n);
+    const need = new Array(maxDepth + 1).fill(0);
+    for (const n of model.nodes.values()) {
+      const p = pos.get(n.id);
+      if (p && p.d > 0) need[p.d] = Math.max(need[p.d], Math.min(p.d < maxDepth ? INNER : OUTER, tw(labelOf(n))));
+    }
+    const ringR = [0];
+    for (let d = 1; d <= maxDepth; d++) {
+      ringR[d] = d === 1 ? Math.max(100, Math.round((16 * leaves(model.root)) / (2 * Math.PI)))
+        : ringR[d - 1] + Math.max(70, Math.round(need[d - 1] + PADL));
+    }
+    const room = (d) => (d < maxDepth ? ringR[d + 1] - ringR[d] - PADL : OUTER);
+    for (const p of pos.values()) p.r = ringR[p.d];
+    const R = ringR[maxDepth] + Math.round(need[maxDepth]) + 30;
     const xy = (p) => [Math.cos(p.a - Math.PI / 2) * p.r, Math.sin(p.a - Math.PI / 2) * p.r];
     let rings = '', links = '', dots = '';
     for (let i = 1; i <= maxDepth; i++) {
-      rings += `<circle r="${i * RING}" fill="none" stroke="var(--divider-color)" stroke-dasharray="3 5"/>
-        <text x="4" y="${-i * RING - 4}" style="fill:var(--secondary-text-color);font-size:11px">${i} ${i > 1 ? t.hopsN : t.hop}</text>`;
+      rings += `<circle r="${ringR[i]}" fill="none" stroke="var(--divider-color)" stroke-dasharray="3 5"/>
+        <text x="4" y="${-ringR[i] - 4}" style="fill:var(--secondary-text-color);font-size:11px">${i} ${i > 1 ? t.hopsN : t.hop}</text>`;
     }
     const walk = (n) => {
       const p = pos.get(n.id);
@@ -958,15 +1005,15 @@ class ZigbeeMeshCard extends HTMLElement {
         const q = pos.get(c.id);
         const [x2, y2] = xy(q);
         const [mx, my] = xy({a: q.a, r: p.r});
-        links += `<path class="link ${lqiClass(c.linkLqi)}" d="M${x1},${y1} Q${mx},${my} ${x2},${y2}"/>`;
+        links += `<path class="link ${lqiClass(c.linkLqi)}" d="M${x1},${y1} Q${mx},${my} ${x2},${y2}"><title>${esc(c.name)} · LQI ${c.linkLqi ?? '?'}</title></path>`;
         walk(c);
       }
       const r = n.type === 'Coordinator' ? 11 : n.type === 'Router' ? 7 : 4.5;
       const deg = (p.a * 180) / Math.PI - 90;
       const flip = deg > 90 && deg < 270;
-      const more = this._isCollapsed(n) && n.children.length ? ` +${this._count(n)}` : '';
+      const more = moreTxt(n);
       const label = n.type === 'Coordinator' ? '' : `<text transform="rotate(${flip ? deg + 180 : deg})" x="${flip ? -(p.r + 10) : p.r + 10}" y="4"
-        text-anchor="${flip ? 'end' : 'start'}" style="font-size:11px">${esc(fit(n.name, 26) + more)}</text>`;
+        text-anchor="${flip ? 'end' : 'start'}" class="rl">${esc(fitPx(fit(n.name, MAXC), Math.max(50, room(p.d) - tw(more))) + more)}</text>`;
       const hl = this._matches(n) || this._selected === n.id || this._hlFlag(n);
       dots += `<g class="${this._cls(n)}" data-id="${esc(n.id)}">
         ${hl ? `<circle cx="${x1}" cy="${y1}" r="${r + 6}" fill="${this._selected === n.id ? 'var(--primary-color)' : 'var(--zmc-hl)'}" opacity=".45"/>` : ''}

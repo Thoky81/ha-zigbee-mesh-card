@@ -2,3 +2,7 @@
 data/
 *.token
 .DS_Store
+# Early layout sketches and their data tools (read data/): local only.
+mockups/
+tools/fetch_zha.mjs
+tools/build_data.py

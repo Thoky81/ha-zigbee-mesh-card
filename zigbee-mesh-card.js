@@ -8,7 +8,7 @@
  *    A scan takes minutes, so the last result is cached in the browser.
  */
 (() => {
-const VERSION = '1.1.4';
+const VERSION = '1.2.0';
 const TAG = 'zigbee-mesh-card';
 const VIEWS = ['tree', 'radial', 'list'];
 const DEFAULTS = {

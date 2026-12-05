@@ -1,9 +1,9 @@
 <!DOCTYPE html>
-<html lang="sk">
+<html lang="en">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Zigbee Mesh Card Test</title>
+<title>Zigbee Mesh Card preview</title>
 <style>
   /* A few HA theme variables so the card looks as it does in HA. */
   :root {
@@ -31,7 +31,8 @@
   <h2>Phone width, ZHA only, list layout by default</h2>
   <div id="phone" class="phone"></div>
 </div>
-<script src="data/fixture.js"></script>
+<!-- Made-up demo home (demo/fixture.js). Locally, preview.html?real loads your own data/fixture.js (git-ignored). -->
+<script>document.write('<script src="' + (location.search.includes('real') ? 'data' : 'demo') + '/fixture.js"><\/script>');</script>
 <script src="zigbee-mesh-card.js"></script>
 <script>
 // Minimal fake hass: zha/devices, mqtt/subscribe + mqtt.publish answering with the saved Z2M map.
@@ -46,13 +47,23 @@ for (const n of FIXTURE.z2m.nodes) {
 }
 [...battDevs].forEach((dev, i) => {
   const id = `sensor.test_battery_${i}`;
-  const pct = (dev.charCodeAt(0) * 37 + dev.charCodeAt(5) * 11) % 101;
+  const pct = [...dev].reduce((h, c) => (h * 31 + c.charCodeAt(0)) % 9973, 7) % 89 + 12; // stable per device, 12-100 %
   entities[id] = {entity_id: id, device_id: dev, platform: 'zha'};
   states[id] = {entity_id: id, state: i === 0 ? 'unavailable' : String(pct), attributes: {device_class: 'battery', unit_of_measurement: '%'}};
 });
+// Battery types the way Battery Notes reports them (demo only; real installs use Battery Notes or its library).
+const BATT_TYPES = [[/TRV|eTRV|014G/i, 'AA', 2], [/remote|E1746|E2213|SOMRIG|9290/i, 'AAA', 2], [/weather|WSDCGQ|SNZB-02|SNZB-04|magnet|MCCGQ|motion|SNZB-03|wleak|SJCGQ/i, 'CR2032', 1], [/HS1SA/i, 'CR123A', 1], [/TS0601/i, 'AAA', 2]];
+Object.entries(entities).forEach(([id, e], i) => {
+  const d = FIXTURE.devices[e.device_id];
+  const t = d && BATT_TYPES.find(([re]) => re.test(d.model || ''));
+  if (!t) return;
+  const tid = `sensor.test_${i}_battery_type`;
+  entities[tid] = {entity_id: tid, device_id: e.device_id, platform: 'battery_notes'};
+  states[tid] = {entity_id: tid, state: t[1], attributes: {battery_type: t[1], battery_quantity: t[2]}};
+});
 const hass = {
   entities, states,
-  language: 'sk', locale: { language: 'sk' },
+  language: 'en', locale: { language: 'en' },
   devices: FIXTURE.devices, areas: FIXTURE.areas,
   callWS: async (msg) => {
     if (msg.type === 'zha/devices') { await new Promise((r) => setTimeout(r, 300)); return FIXTURE.zha; }
@@ -75,7 +86,7 @@ const hass = {
 };
 function mount(id, config) {
   const el = document.createElement('zigbee-mesh-card');
-  el.setConfig(config);
+  el.setConfig({ battery_library: false, ...config });
   el.hass = hass;
   document.getElementById(id).appendChild(el);
 }
@@ -89,8 +100,15 @@ if (location.search.includes('panel')) {
   el.isPanel = true;
   document.getElementById('panel').appendChild(el);
 } else {
+  const q = new URLSearchParams(location.search);
+  if (q.get('view')) {
+    // One card for screenshots: preview.html?view=tree|radial|list&net=zha|z2m&h=600
+    document.querySelector('.grid').innerHTML = '<div id="wide"></div>';
+    mount('wide', { networks: q.get('net') ? q.get('net').split(',') : ['zha', 'z2m'], view: q.get('view'), height: Number(q.get('h')) || 600 });
+  } else {
   mount('wide', { networks: ['zha', 'z2m'], view: 'tree', height: 650 });
-  mount('phone', { networks: 'zha', view: 'list', height: 500, title: 'ZHA sieť' });
+  mount('phone', { networks: 'zha', view: 'list', height: 500, title: 'ZHA mesh' });
+  }
 }
 </script>
 </body>

@@ -86,7 +86,8 @@ const hass = {
 };
 function mount(id, config) {
   const el = document.createElement('zigbee-mesh-card');
-  el.setConfig({ battery_library: false, ...config });
+  const lang = new URLSearchParams(location.search).get('lang'); // preview.html?lang=cs|sk|en
+  el.setConfig({ battery_library: false, ...(lang ? { language: lang } : {}), ...config });
   el.hass = hass;
   document.getElementById(id).appendChild(el);
 }

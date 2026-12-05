@@ -25,6 +25,7 @@ A Home Assistant dashboard card that draws your Zigbee mesh, **ZHA and Zigbee2MQ
 - **Batteries**: level and battery type (for example `2× AA`, `CR2032`) for battery devices; unavailable devices show their last known level from history.
 - **Zoom and pan**: mouse wheel or trackpad pinch zooms the tree and radial layouts, drag the background to move.
 - **Panel views**: in a panel view the card fills the window.
+- **Languages**: English, Czech and Slovak, picked from your Home Assistant language (or set `language:`).
 
 | Radial (dark theme) | List (phone) |
 |---|---|
@@ -66,7 +67,7 @@ view: tree                # default layout: tree | radial | list
 z2m_base_topic: zigbee2mqtt
 height: auto              # px, 'fill' (to the bottom of the window) or 'auto' (fill in a panel view, else 600 px)
 title: ''                 # default "Zigbee mesh"
-language: ''              # default: your Home Assistant language (English when there is no translation)
+language: ''              # en | cs | sk, default: your Home Assistant language (English when there is no translation)
 battery_library: true     # look up battery types in the Battery Notes library (see below)
 battery_low: 20           # % at or below which a battery counts as low
 wheel_zoom: true          # false = the mouse wheel scrolls the page as usual
@@ -103,7 +104,7 @@ Zigbee routers have no fixed parent; traffic takes whatever path the mesh choose
 
 ## Development
 
-- `preview.html` runs the card with a fake `hass` object (ZHA via `callWS`, a simulated 4 s Z2M scan) and the made-up home in `demo/fixture.js`. Serve the folder (`python3 -m http.server`) and open `/preview.html`. `?view=tree|radial|list&net=zha|z2m` shows one card.
+- `preview.html` runs the card with a fake `hass` object (ZHA via `callWS`, a simulated 4 s Z2M scan) and the made-up home in `demo/fixture.js`. Serve the folder (`python3 -m http.server`) and open `/preview.html`. `?view=tree|radial|list&net=zha|z2m` shows one card, `?lang=cs` switches the language.
 - `node tools/make_demo_fixture.mjs` regenerates the demo home.
 - To test with your own network, save it with `HA_WS=ws://homeassistant.local:8123 node tools/fetch_test_fixture.mjs <file-with-long-lived-token>` (writes the git-ignored `data/fixture.js`) and open `preview.html?real`.
 

@@ -58,12 +58,28 @@ const STRINGS = {
     connected: 'pripojených zariadení', unavailable: 'Nedostupné', open: 'Otvoriť zariadenie', collapse: 'Zbaliť',
     expand: 'Rozbaliť', coordinator: 'koordinátor', Router: 'Router', EndDevice: 'Koncové zariadenie', Coordinator: 'Koordinátor',
     estimate: 'Cesty routerov sú odhadnuté podľa najsilnejších spojení; koncové zariadenia visia pod svojím skutočným rodičom.',
-    error: 'Chyba', hop: 'skok', hopsN: 'skoky', zoomIn: 'Priblížiť', zoomOut: 'Oddialiť',
+    error: 'Chyba', hop: 'skok', hopsN: 'skoky', hopsMany: 'skokov', zoomIn: 'Priblížiť', zoomOut: 'Oddialiť',
     battery: 'Batéria', lowBatt: 'so slabou batériou', low: 'slabá', ok: 'OK', lastKnown: 'posledná známa hodnota', noValue: 'bez hodnoty',
     zoomHint: 'Koliesko myši zoomuje, ťahaním posúvaš',
   },
+  cs: {
+    title: 'Zigbee síť', tree: 'Strom', radial: 'Kruh', list: 'Seznam',
+    routers: 'routerů', endDevices: 'koncových zařízení', maxHops: 'max. skoků', weak: 'slabých spojení', noParent: 'bez rodiče',
+    noParentTitle: 'Bez známého rodiče', search: 'Hledat zařízení nebo místnost…', refresh: 'Obnovit', scan: 'Skenovat',
+    scanning: 'Skenuji…', scanNote: 'Sken Z2M trvá pár minut; síť mezitím normálně funguje.',
+    noData: 'Zatím žádná data. Stiskni Skenovat a načtu mapu sítě.', loading: 'Načítám…',
+    adminOnly: 'Karta potřebuje administrátorský účet (čte data ZHA a MQTT přes WebSocket API).',
+    fetched: 'Data z', hops: 'Skoky', link: 'LQI spojení', via: 'přes', unknownParent: 'neznámý rodič',
+    connected: 'připojených zařízení', unavailable: 'Nedostupné', open: 'Otevřít zařízení', collapse: 'Sbalit',
+    expand: 'Rozbalit', coordinator: 'koordinátor', Router: 'Router', EndDevice: 'Koncové zařízení', Coordinator: 'Koordinátor',
+    estimate: 'Cesty routerů jsou odhadnuté podle nejsilnějších spojení; koncová zařízení visí pod svým skutečným rodičem.',
+    error: 'Chyba', hop: 'skok', hopsN: 'skoky', hopsMany: 'skoků', zoomIn: 'Přiblížit', zoomOut: 'Oddálit',
+    battery: 'Baterie', lowBatt: 'se slabou baterií', low: 'slabá', ok: 'OK', lastKnown: 'poslední známá hodnota', noValue: 'bez hodnoty',
+    zoomHint: 'Kolečko myši zoomuje, tažením posouváš',
+  },
 };
 
+const hopWord = (t, n) => (n === 1 ? t.hop : n >= 2 && n <= 4 ? t.hopsN : t.hopsMany || t.hopsN);
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'}[c]));
 const fit = (s, max) => (s.length > max ? s.slice(0, max - 1) + '…' : s);
 const store = {
@@ -996,7 +1012,7 @@ class ZigbeeMeshCard extends HTMLElement {
     let rings = '', links = '', dots = '';
     for (let i = 1; i <= maxDepth; i++) {
       rings += `<circle r="${ringR[i]}" fill="none" stroke="var(--divider-color)" stroke-dasharray="3 5"/>
-        <text x="4" y="${-ringR[i] - 4}" style="fill:var(--secondary-text-color);font-size:11px">${i} ${i > 1 ? t.hopsN : t.hop}</text>`;
+        <text x="4" y="${-ringR[i] - 4}" style="fill:var(--secondary-text-color);font-size:11px">${i} ${hopWord(t, i)}</text>`;
     }
     const walk = (n) => {
       const p = pos.get(n.id);
@@ -1043,7 +1059,7 @@ class ZigbeeMeshCard extends HTMLElement {
             <span class="t" ${n.available === false ? 'style="text-decoration:line-through;color:var(--secondary-text-color)"' : ''}>${esc(n.name)}</span>
             ${n.area ? `<span class="area">${esc(n.area)}</span>` : ''}${kids ? `<span class="badge">${kids}</span>` : ''}</div>
           <div class="meta">${n.type !== 'Coordinator'
-            ? `${this._battHtml(this._batt(n))}<span class="hoptxt">${n.hops ?? '?'} ${n.hops === 1 ? t.hop : t.hopsN} ·</span><span class="lq">${n.linkLqi ?? '–'}</span><span class="bar"><i class="bg-${lqiClass(n.linkLqi)}" style="width:${pct}%"></i></span>`
+            ? `${this._battHtml(this._batt(n))}<span class="hoptxt">${n.hops ?? '?'} ${hopWord(t, n.hops)} ·</span><span class="lq">${n.linkLqi ?? '–'}</span><span class="bar"><i class="bg-${lqiClass(n.linkLqi)}" style="width:${pct}%"></i></span>`
             : t.coordinator}</div>
         </div>${kids && open ? `<div class="kids">${shown.map(row).join('')}</div>` : ''}`;
     };

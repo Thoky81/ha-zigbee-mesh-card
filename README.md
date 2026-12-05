@@ -19,17 +19,23 @@ A Home Assistant dashboard card that draws your Zigbee mesh, **ZHA and Zigbee2MQ
   - **List**: an indented list with LQI bars and battery levels; works well on a phone.
 - **Both networks** on one card: ZHA and Zigbee2MQTT, switchable in the header.
 - **Link quality colours** (LQI ≥150 / 90–149 / 50–89 / <50) on every link and node.
-- **Search** by device name, area, model or battery type.
+- **Search** by device name, area, model or battery type. The card scrolls to the first match and shows how many there are (`1/4`); **Enter** jumps to the next one.
+- **Follow a route**: select a device and its path to the coordinator lights up while the rest of the mesh fades.
 - **Filter chips**: routers, end devices, max hops, weak links, no parent, unavailable, low battery. One click shows only those devices plus their path to the coordinator.
 - **Device details** on click: model, area, hops, link LQI, battery and parent, with buttons to collapse the branch or open the Home Assistant device page.
 - **Batteries**: level and battery type (for example `2× AA`, `CR2032`) for battery devices; unavailable devices show their last known level from history.
-- **Zoom and pan**: mouse wheel or trackpad pinch zooms the tree and radial layouts, drag the background to move.
+- **Zoom and pan**: mouse wheel or trackpad pinch zooms the tree and radial layouts, drag the background to move. **⤢** fits the whole mesh into view, and the card always opens with the coordinator in view.
+- **Live**: availability and battery levels follow Home Assistant while the card is open, no refresh needed.
+- **Keyboard**: Tab moves through the devices, Enter selects, ← / → fold a branch, Esc clears the selection, search or filter.
+- **Old scan warning**: a Zigbee2MQTT map older than a week is flagged, so you know when to scan again.
 - **Panel views**: in a panel view the card fills the window.
 - **Languages**: English, Czech and Slovak, picked from your Home Assistant language (or set `language:`).
 
-| Radial (dark theme) | List (phone) |
+| Radial with a selected device (dark theme) | List (phone) |
 |---|---|
 | <img src="https://raw.githubusercontent.com/Thoky81/ha-zigbee-mesh-card/main/images/radial.png" width="440" alt="Radial layout with one ring per hop"> | <img src="https://raw.githubusercontent.com/Thoky81/ha-zigbee-mesh-card/main/images/list.png" width="260" alt="List layout with LQI bars and battery levels"> |
+
+<img src="https://raw.githubusercontent.com/Thoky81/ha-zigbee-mesh-card/main/images/search.png" width="820" alt="Search for TRV: four matches highlighted, the current one outlined, 1/4 shown in the search box">
 
 <img src="https://raw.githubusercontent.com/Thoky81/ha-zigbee-mesh-card/main/images/z2m.png" width="820" alt="Zigbee2MQTT network after a scan, dark theme">
 
@@ -37,6 +43,7 @@ A Home Assistant dashboard card that draws your Zigbee mesh, **ZHA and Zigbee2MQ
 
 - Home Assistant with **ZHA** and/or **Zigbee2MQTT** (Zigbee2MQTT through the MQTT integration).
 - An **admin** user: the card reads ZHA and MQTT data through admin-only WebSocket commands. Other users see a short notice instead.
+- Only one of the two? Fine: the card says which integration isn't set up and opens the network you have.
 
 ## Installation
 
@@ -58,7 +65,7 @@ A Home Assistant dashboard card that draws your Zigbee mesh, **ZHA and Zigbee2MQ
 
 ## Configuration
 
-The card works without options. It fits best in a **panel** or **sections** view with the full width.
+The card works without options. It fits best in a **panel** or **sections** view with the full width. All options can be set in the card editor (recent Home Assistant versions) or in YAML:
 
 ```yaml
 type: custom:zigbee-mesh-card
@@ -91,6 +98,7 @@ Everything goes through Home Assistant, so the dashboard needs no Zigbee2MQTT to
 - **ZHA:** the `zha/devices` WebSocket command (neighbor tables with relationship and LQI, and routing tables). Loads when the card opens.
 - **Zigbee2MQTT:** the card publishes `<base_topic>/bridge/request/networkmap` (`type: raw`, `routes: false`) with `mqtt.publish` and reads the answer through the WebSocket `mqtt/subscribe` command. Press **Scan** to run one. A scan takes a few minutes on a large network (about 3 minutes for 170 devices); the network keeps working meanwhile. The last result is cached in the browser.
 - **Names and areas:** the Home Assistant device registry.
+- **Availability:** from the network data, then live from the device's own ZHA or MQTT entities: a device whose entities are all unavailable counts as offline.
 - **Battery level:** the device's own `sensor` with `device_class: battery` (or a battery-low `binary_sensor`).
 - **Battery type:** a [Battery Notes](https://github.com/andrew-codechimp/HA-Battery-Notes) battery-type entity when that integration is set up. Otherwise the card downloads the Battery Notes device library once a week from GitHub (via jsDelivr) and matches manufacturer, model, model ID and hardware version with the same rules Battery Notes uses. Set `battery_library: false` to stay offline.
 

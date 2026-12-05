@@ -37,23 +37,31 @@
 <script>
 // Minimal fake hass: zha/devices, mqtt/subscribe + mqtt.publish answering with the saved Z2M map.
 const subs = [];
-// Fake battery entities for battery-powered devices (level is a stable pseudo-random number per device).
+// Fake entities: every device gets a signal entity (unavailable when the device is offline, which is how the card
+// sees availability live), battery devices also a battery level (stable pseudo-random per device, 12-100 %).
 const entities = {}, states = {};
+const offline = new Set(FIXTURE.zha.filter((d) => d.available === false).map((d) => d.device_reg_id));
 const battDevs = new Set(FIXTURE.zha.filter((d) => /battery/i.test(d.power_source || '')).map((d) => d.device_reg_id));
 for (const n of FIXTURE.z2m.nodes) {
-  if (!/battery/i.test(n.powerSource || '')) continue;
   const d = Object.values(FIXTURE.devices).find((x) => (x.identifiers || []).some((i) => i[1] === 'zigbee2mqtt_' + n.ieeeAddr));
-  if (d) battDevs.add(d.id);
+  if (!d) continue;
+  if (/battery/i.test(n.powerSource || '')) battDevs.add(d.id);
+  if (n.failed && n.failed.length) offline.add(d.id);
 }
+Object.keys(FIXTURE.devices).forEach((dev, i) => {
+  const id = `sensor.test_signal_${i}`;
+  entities[id] = {entity_id: id, device_id: dev, platform: 'zha'};
+  states[id] = {entity_id: id, state: offline.has(dev) ? 'unavailable' : '120', attributes: {}};
+});
 [...battDevs].forEach((dev, i) => {
   const id = `sensor.test_battery_${i}`;
-  const pct = [...dev].reduce((h, c) => (h * 31 + c.charCodeAt(0)) % 9973, 7) % 89 + 12; // stable per device, 12-100 %
+  const pct = [...dev].reduce((h, c) => (h * 31 + c.charCodeAt(0)) % 9973, 7) % 89 + 12;
   entities[id] = {entity_id: id, device_id: dev, platform: 'zha'};
-  states[id] = {entity_id: id, state: i === 0 ? 'unavailable' : String(pct), attributes: {device_class: 'battery', unit_of_measurement: '%'}};
+  states[id] = {entity_id: id, state: offline.has(dev) ? 'unavailable' : String(pct), attributes: {device_class: 'battery', unit_of_measurement: '%'}};
 });
 // Battery types the way Battery Notes reports them (demo only; real installs use Battery Notes or its library).
 const BATT_TYPES = [[/TRV|eTRV|014G/i, 'AA', 2], [/remote|E1746|E2213|SOMRIG|9290/i, 'AAA', 2], [/weather|WSDCGQ|SNZB-02|SNZB-04|magnet|MCCGQ|motion|SNZB-03|wleak|SJCGQ/i, 'CR2032', 1], [/HS1SA/i, 'CR123A', 1], [/TS0601/i, 'AAA', 2]];
-Object.entries(entities).forEach(([id, e], i) => {
+Object.entries(entities).filter(([id]) => id.startsWith("sensor.test_battery_")).forEach(([id, e], i) => {
   const d = FIXTURE.devices[e.device_id];
   const t = d && BATT_TYPES.find(([re]) => re.test(d.model || ''));
   if (!t) return;
@@ -63,12 +71,14 @@ Object.entries(entities).forEach(([id, e], i) => {
 });
 const hass = {
   entities, states,
+  // preview.html?nozha: a Home Assistant without ZHA (Zigbee2MQTT only)
+  config: { components: location.search.includes('nozha') ? ['mqtt'] : ['zha', 'mqtt'] },
   language: 'en', locale: { language: 'en' },
   devices: FIXTURE.devices, areas: FIXTURE.areas,
   callWS: async (msg) => {
     if (msg.type === 'zha/devices') { await new Promise((r) => setTimeout(r, 300)); return FIXTURE.zha; }
     if (msg.type === 'history/history_during_period') {
-      // The first test battery went unavailable after reporting 4% two days ago.
+      // An offline device's battery reported 4% two days before it went unavailable.
       return Object.fromEntries(msg.entity_ids.map((id) => [id, [{s: '6', lu: Date.now() / 1000 - 5 * 86400}, {s: '4', lu: Date.now() / 1000 - 2 * 86400}, {s: 'unavailable', lu: Date.now() / 1000 - 86400}]]));
     }
     throw Object.assign(new Error('unknown command'), { code: 'unknown_command' });

@@ -46,6 +46,10 @@ const STRINGS = {
     error: 'Error', hop: 'hop', hopsN: 'hops', zoomIn: 'Zoom in', zoomOut: 'Zoom out',
     battery: 'Battery', lowBatt: 'low battery', low: 'low', ok: 'OK', lastKnown: 'last known value', noValue: 'no value',
     zoomHint: 'Wheel to zoom, drag to move',
+    noMatch: 'no match', searchHint: 'Enter: next match · Esc: clear', fit: 'Fit to view',
+    noZha: "ZHA isn't set up in this Home Assistant.",
+    noMqtt: "Zigbee2MQTT needs the MQTT integration, which isn't set up in this Home Assistant.",
+    oldScan: 'Z2M scan is {d} days old',
   },
   sk: {
     title: 'Zigbee sieť', tree: 'Strom', radial: 'Kruh', list: 'Zoznam',
@@ -61,6 +65,10 @@ const STRINGS = {
     error: 'Chyba', hop: 'skok', hopsN: 'skoky', hopsMany: 'skokov', zoomIn: 'Priblížiť', zoomOut: 'Oddialiť',
     battery: 'Batéria', lowBatt: 'so slabou batériou', low: 'slabá', ok: 'OK', lastKnown: 'posledná známa hodnota', noValue: 'bez hodnoty',
     zoomHint: 'Koliesko myši zoomuje, ťahaním posúvaš',
+    noMatch: 'nič sa nenašlo', searchHint: 'Enter: ďalší výsledok · Esc: zmazať', fit: 'Zobraziť celé',
+    noZha: 'ZHA nie je v tomto Home Assistante nastavené.',
+    noMqtt: 'Zigbee2MQTT potrebuje integráciu MQTT, ktorá v tomto Home Assistante nie je nastavená.',
+    oldScan: 'Sken Z2M je starý {d} dní',
   },
   cs: {
     title: 'Zigbee síť', tree: 'Strom', radial: 'Kruh', list: 'Seznam',
@@ -76,6 +84,10 @@ const STRINGS = {
     error: 'Chyba', hop: 'skok', hopsN: 'skoky', hopsMany: 'skoků', zoomIn: 'Přiblížit', zoomOut: 'Oddálit',
     battery: 'Baterie', lowBatt: 'se slabou baterií', low: 'slabá', ok: 'OK', lastKnown: 'poslední známá hodnota', noValue: 'bez hodnoty',
     zoomHint: 'Kolečko myši zoomuje, tažením posouváš',
+    noMatch: 'nic nenalezeno', searchHint: 'Enter: další výsledek · Esc: smazat', fit: 'Zobrazit celé',
+    noZha: 'ZHA není v tomto Home Assistantu nastavené.',
+    noMqtt: 'Zigbee2MQTT potřebuje integraci MQTT, která v tomto Home Assistantu není nastavená.',
+    oldScan: 'Sken Z2M je {d} dní starý',
   },
 };
 
@@ -454,11 +466,53 @@ const STYLE = `
   .legend span{display:inline-flex;align-items:center;gap:4px}
   .sw{width:14px;height:3px;border-radius:2px;display:inline-block}
   .zoom{position:sticky;top:6px;float:right;margin-right:6px;display:flex;gap:4px;z-index:1}
+  .qwrap{flex:1 1 160px;min-width:120px;position:relative;display:flex}
+  .qwrap input{flex:1;min-width:0}
+  .qn{position:absolute;right:30px;top:50%;transform:translateY(-50%);font-size:11px;color:var(--secondary-text-color);pointer-events:none}
+  .node:focus{outline:none}.node:focus-visible rect{stroke:var(--primary-color);stroke-width:2.5}
+  .node:focus-visible:not(:has(rect)) > circle:last-of-type{stroke:var(--primary-color);stroke-width:3}
+  .row:focus{outline:none}.row:focus-visible{outline:2px solid var(--primary-color);outline-offset:-2px}
+  .node.cur rect{stroke:var(--zmc-weak);stroke-width:2.5}
+  .row.cur{outline:2px solid var(--zmc-weak);outline-offset:-2px}
+  .dim{opacity:.2}
+  .link.path{stroke-width:3.5}
+  .chip.old{border-color:var(--zmc-weak);color:var(--zmc-weak)}
   .zoom button{width:28px;height:28px;border-radius:50%;border:1px solid var(--divider-color);background:var(--card-background-color);color:var(--primary-text-color);cursor:pointer;font-size:16px;line-height:1}
 `;
 
 class ZigbeeMeshCard extends HTMLElement {
   static getStubConfig() { return {networks: ['zha', 'z2m'], view: 'tree'}; }
+  // Options in the dashboard card editor (recent Home Assistant versions; older ones show the YAML editor).
+  static getConfigForm() {
+    const LABELS = {
+      networks: 'Networks', view: 'Default layout', title: 'Title', height: 'Height', z2m_base_topic: 'Zigbee2MQTT base topic',
+      language: 'Language', battery_low: 'Low battery at (%)', battery_library: 'Look up battery types (Battery Notes library)',
+      wheel_zoom: 'Mouse wheel zooms the drawing',
+    };
+    const HELP = {
+      height: "Pixels, 'fill' (to the bottom of the window) or 'auto' (fill in a panel view, else 600 px)",
+      language: 'Empty: your Home Assistant language',
+      battery_library: 'Downloads the Battery Notes device library once a week when the Battery Notes integration is not set up',
+      wheel_zoom: 'Turn off on a scrolling dashboard so the wheel scrolls the page',
+    };
+    return {
+      schema: [
+        {name: 'networks', selector: {select: {multiple: true, mode: 'list', options: [{value: 'zha', label: 'ZHA'}, {value: 'z2m', label: 'Zigbee2MQTT'}]}}},
+        {type: 'grid', name: '', schema: [
+          {name: 'view', selector: {select: {mode: 'dropdown', options: [{value: 'tree', label: 'Tree'}, {value: 'radial', label: 'Radial'}, {value: 'list', label: 'List'}]}}},
+          {name: 'title', selector: {text: {}}},
+          {name: 'height', selector: {text: {}}},
+          {name: 'language', selector: {select: {mode: 'dropdown', options: [{value: 'en', label: 'English'}, {value: 'cs', label: 'Čeština'}, {value: 'sk', label: 'Slovenčina'}]}}},
+          {name: 'z2m_base_topic', selector: {text: {}}},
+          {name: 'battery_low', selector: {number: {min: 1, max: 100, mode: 'box', unit_of_measurement: '%'}}},
+        ]},
+        {name: 'battery_library', selector: {boolean: {}}},
+        {name: 'wheel_zoom', selector: {boolean: {}}},
+      ],
+      computeLabel: (f) => LABELS[f.name],
+      computeHelper: (f) => HELP[f.name],
+    };
+  }
 
   setConfig(config) {
     const c = {...DEFAULTS, ...(config || {})};
@@ -489,6 +543,7 @@ class ZigbeeMeshCard extends HTMLElement {
     const first = !this._hass;
     this._hass = hass;
     if (first) {
+      if (!this._hasNet(this._net)) this._net = this._config.networks.find((n) => this._hasNet(n)) || this._net;
       this._renderShell();
       this._ensureData();
       if (this._config.battery_library) {
@@ -497,7 +552,53 @@ class ZigbeeMeshCard extends HTMLElement {
           if (idx) { this._bAt = 0; this._render(); } // drop battery rows cached without types
         });
       }
+    } else {
+      this._liveTick();
     }
+  }
+
+  // Is the integration behind this network set up? (hass.config.components; unknown = assume yes)
+  _hasNet(net) {
+    const comps = this._hass?.config?.components;
+    return !Array.isArray(comps) || comps.includes(net === 'zha' ? 'zha' : 'mqtt');
+  }
+
+  // Device availability and battery levels follow Home Assistant live: at most every 10 s, and only
+  // re-render when something the card shows has changed.
+  _liveScan() {
+    const avail = new Map();
+    let sig = '';
+    for (const e of Object.values(this._hass.entities || {})) {
+      if (!e.device_id) continue;
+      const st = this._hass.states?.[e.entity_id];
+      if (!st) continue;
+      if (st.attributes?.device_class === 'battery') sig += `${e.entity_id}=${st.state};`;
+      // Only the Zigbee integration's own entities tell if the device is reachable; helpers attached to the
+      // device (Battery Notes and the like) stay available when it is offline.
+      if (e.platform !== 'zha' && e.platform !== 'mqtt') continue;
+      if (st.state !== 'unavailable') avail.set(e.device_id, true);
+      else if (!avail.has(e.device_id)) avail.set(e.device_id, false);
+    }
+    for (const [d, up] of avail) if (!up) sig += `!${d}`;
+    this._liveAvail = avail;
+    return sig;
+  }
+  _liveTick() {
+    const now = Date.now();
+    if (!this._built || now - (this._liveAt || 0) < 10000) return;
+    this._liveAt = now;
+    const sig = this._liveScan();
+    if (sig === this._liveSig) return;
+    this._liveSig = sig;
+    const view = this.shadowRoot.getElementById('view');
+    if (view?.classList.contains('panning') || String(this.shadowRoot.getSelection?.() || '').trim()) { this._liveSig = null; return; }
+    this._bAt = 0;
+    this._render();
+  }
+  _off(n) {
+    if (n.type === 'Coordinator') return false;
+    const live = n.haDevice && this._liveAvail ? this._liveAvail.get(n.haDevice) : undefined;
+    return live === undefined ? n.available === false : !live;
   }
 
   // HA sets this on cards in a panel view; 'auto' height then fills the window.
@@ -555,6 +656,10 @@ class ZigbeeMeshCard extends HTMLElement {
 
   /* ----- data ----- */
   _ensureData() {
+    if (!this._hasNet(this._net)) {
+      this._status[this._net] = {missing: true, error: this._net === 'zha' ? this._t.noZha : this._t.noMqtt};
+      return this._render();
+    }
     if (this._data[this._net] || this._status[this._net]?.busy) return this._render();
     if (this._net === 'zha') return this._refreshZha();
     const cached = store.get(`${this._key}:z2m-cache`);
@@ -567,6 +672,7 @@ class ZigbeeMeshCard extends HTMLElement {
   _setData(net, data) {
     this._data[net] = data;
     this._model[net] = buildTree(data);
+    if (net === this._net) this._center = true;
   }
 
   async _refreshZha() {
@@ -576,7 +682,7 @@ class ZigbeeMeshCard extends HTMLElement {
       this._setData('zha', await loadZha(this._hass));
       this._status.zha = {};
     } catch (e) {
-      this._status.zha = {error: this._wsError(e)};
+      this._status.zha = e?.code === 'unknown_command' ? {missing: true, error: this._t.noZha} : {error: this._wsError(e)};
     }
     this._render();
   }
@@ -620,7 +726,7 @@ class ZigbeeMeshCard extends HTMLElement {
           <div class="seg" id="viewSeg">${VIEWS.map((v) => `<button data-view="${v}">${t[v]}</button>`).join('')}</div>
         </div>
         <div class="tools">
-          <input type="search" id="q" placeholder="${esc(t.search)}">
+          <div class="qwrap"><input type="search" id="q" placeholder="${esc(t.search)}" title="${esc(t.searchHint)}"><span class="qn" id="qn"></span></div>
           <button class="btn" id="refresh"></button>
         </div>
         <div class="stats" id="stats"></div>
@@ -638,14 +744,20 @@ class ZigbeeMeshCard extends HTMLElement {
     const root = this.shadowRoot;
     root.getElementById('viewSeg').addEventListener('click', (e) => {
       const b = e.target.closest('button'); if (!b) return;
-      this._view = b.dataset.view; store.set(`${this._key}:view`, this._view); this._render();
+      this._view = b.dataset.view; store.set(`${this._key}:view`, this._view); this._zoom = 1; this._center = true; this._render();
     });
     root.getElementById('netSeg')?.addEventListener('click', (e) => {
       const b = e.target.closest('button'); if (!b) return;
       this._net = b.dataset.net; store.set(`${this._key}:net`, this._net);
-      this._collapsed.clear(); this._selected = null; this._ensureData();
+      this._collapsed.clear(); this._selected = null; this._zoom = 1; this._center = true; this._ensureData();
     });
-    root.getElementById('q').addEventListener('input', (e) => { this._q = e.target.value.trim().toLowerCase(); this._render(); });
+    const q = root.getElementById('q');
+    q.addEventListener('input', (e) => { this._q = e.target.value.trim().toLowerCase(); this._mi = 0; this._jump = true; this._render(); });
+    q.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter' && this._q) { e.preventDefault(); this._mi = (this._mi || 0) + (e.shiftKey ? -1 : 1); this._jump = true; this._render(); }
+      if (e.key === 'Escape' && q.value) { e.preventDefault(); e.stopPropagation(); q.value = ''; this._q = ''; this._render(); }
+    });
+    root.querySelector('ha-card').addEventListener('keydown', (e) => this._onKey(e));
     root.getElementById('refresh').addEventListener('click', () => (this._net === 'zha' ? this._refreshZha() : this._scanZ2m()));
     const view = root.getElementById('view');
     view.addEventListener('click', (e) => this._onViewClick(e));
@@ -664,14 +776,64 @@ class ZigbeeMeshCard extends HTMLElement {
     if (this._noClick) return; // the press was a drag
     if (String(this.shadowRoot.getSelection?.() || window.getSelection() || '').trim()) return; // finished selecting text
     const z = e.target.closest('[data-zoom]');
-    if (z) return this._zoomAt(z.dataset.zoom === 'in' ? 1.25 : 0.8);
+    if (z) return z.dataset.zoom === 'fit' ? this._fitView() : this._zoomAt(z.dataset.zoom === 'in' ? 1.25 : 0.8);
     const tw = e.target.closest('.tw');
     const el = e.target.closest('[data-id]');
-    if (!el) return;
+    if (!el) { if (this._selected && e.target.closest('svg')) { this._selected = null; this._render(); } return; }
     const id = el.dataset.id;
     if (tw) return this._toggle(id);
     this._selected = this._selected === id ? null : id;
     this._render();
+  }
+
+  // Esc clears the selection, then the search, then the filter. Enter / Space select the focused device,
+  // arrow keys fold its branch.
+  _onKey(e) {
+    if (e.key === 'Escape') {
+      if (this._selected) this._selected = null;
+      else if (this._q) { this.shadowRoot.getElementById('q').value = ''; this._q = ''; }
+      else if (this._filter) this._filter = null;
+      else return;
+      e.preventDefault();
+      return this._render();
+    }
+    const el = e.target.closest?.('[data-id]');
+    if (!el || e.target !== el) return;
+    if (e.key === 'Enter' || e.key === ' ') {
+      e.preventDefault();
+      this._selected = this._selected === el.dataset.id ? null : el.dataset.id;
+      this._render();
+    } else if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') {
+      const n = this._model[this._net]?.nodes.get(el.dataset.id);
+      if (!n || !n.children.length || (e.key === 'ArrowLeft') === this._collapsed.has(n.id)) return;
+      e.preventDefault();
+      this._toggle(n.id);
+    }
+  }
+
+  // Zoom so the whole drawing fits the visible area, then centre it.
+  _fitView() {
+    const view = this.shadowRoot.getElementById('view');
+    const svg = view?.querySelector('svg.zsvg');
+    if (!svg) return;
+    const vh = this._fill ? view.clientHeight : Number(this._config.height) || 600;
+    const z = Math.min(1.5, Math.max(ZOOM_MIN, Math.min((view.clientWidth - 16) / svg.dataset.bw, (vh - 16) / svg.dataset.bh)));
+    this._zoom = z;
+    svg.setAttribute('width', Math.round(svg.dataset.bw * z));
+    svg.setAttribute('height', Math.round(svg.dataset.bh * z));
+    view.scrollLeft = Math.max(0, (view.scrollWidth - view.clientWidth) / 2);
+    view.scrollTop = Math.max(0, (svg.getBoundingClientRect().height - view.clientHeight) / 2);
+  }
+
+  // Scroll the drawing so el sits in the middle of the visible area (left edge kept for the tree's root).
+  _scrollTo(el, smooth = true, keepLeft = false) {
+    const view = this.shadowRoot.getElementById('view');
+    const v = view.getBoundingClientRect(), b = el.getBoundingClientRect();
+    if (!v.height || !b.height) return false;
+    const left = keepLeft ? 0 : view.scrollLeft + (b.left + b.width / 2) - (v.left + v.width / 2);
+    const top = view.scrollTop + (b.top + b.height / 2) - (v.top + v.height / 2);
+    view.scrollTo({left: Math.max(0, left), top: Math.max(0, top), behavior: smooth ? 'smooth' : 'auto'});
+    return true;
   }
 
   _onInfoClick(e) {
@@ -756,7 +918,7 @@ class ZigbeeMeshCard extends HTMLElement {
       case 'far': return n.type !== 'Coordinator' && n.hops === this._maxHops;
       case 'weak': return n.type !== 'Coordinator' && n.linkLqi != null && n.linkLqi < 50;
       case 'orphan': return !!n.orphan;
-      case 'off': return n.available === false;
+      case 'off': return this._off(n);
       case 'low': return !!this._batt(n)?.low;
       default: return false;
     }
@@ -851,7 +1013,7 @@ class ZigbeeMeshCard extends HTMLElement {
   }
   _count(n) { return n.children.reduce((s, c) => s + 1 + this._count(c), 0); }
   _color(n) { return n.type === 'Coordinator' ? 'var(--zmc-coord)' : n.type === 'Router' ? 'var(--zmc-router)' : 'var(--zmc-end)'; }
-  _cls(n) { return `node ${n.type} ${this._matches(n) || this._hlFlag(n) ? 'hl' : ''} ${n.available === false ? 'off' : ''} ${this._selected === n.id ? 'sel' : ''}`; }
+  _cls(n) { return `node ${n.type} ${this._matches(n) || this._hlFlag(n) ? 'hl' : ''} ${this._off(n) ? 'off' : ''} ${this._selected === n.id ? 'sel' : ''} ${this._path && !this._path.has(n.id) ? 'dim' : ''}`; }
 
   /* ----- render ----- */
   _render() {
@@ -861,7 +1023,7 @@ class ZigbeeMeshCard extends HTMLElement {
     root.querySelectorAll('#netSeg button').forEach((b) => b.classList.toggle('on', b.dataset.net === this._net));
     const st = this._status[this._net] || {};
     const btn = root.getElementById('refresh');
-    btn.disabled = !!st.busy;
+    btn.disabled = !!st.busy || !!st.missing;
     btn.className = `btn ${st.busy ? 'scanning' : ''}`;
     btn.textContent = st.busy ? (this._net === 'z2m' ? `${t.scanning} 0:${String(st.secs || 0).padStart(2, '0')}` : t.loading) : this._net === 'zha' ? t.refresh : t.scan;
     btn.title = this._net === 'z2m' ? t.scanNote : '';
@@ -872,11 +1034,22 @@ class ZigbeeMeshCard extends HTMLElement {
     if (!model) {
       root.getElementById('stats').innerHTML = '';
       root.getElementById('info').innerHTML = '';
+      root.getElementById('qn').textContent = '';
       view.innerHTML = `<div class="msg ${st.error ? 'err' : ''}">${esc(st.error || (st.busy ? (this._net === 'z2m' ? t.scanNote : t.loading) : t.noData))}</div>`;
       return;
     }
     const s = model.stats;
     const all = [...model.nodes.values()];
+    if (!this._liveAvail) this._liveSig = this._liveScan();
+    // Selected device: its path to the coordinator and its own links stay bright, the rest is dimmed.
+    this._path = null;
+    const sel = this._selected && model.nodes.get(this._selected);
+    if (sel && this._view !== 'list') {
+      const path = new Set([sel.id, ...sel.children.map((c) => c.id)]);
+      for (let p = sel; p && p.parent; p = model.nodes.get(p.parent)) path.add(p.parent);
+      this._path = path;
+    }
+    const ageDays = this._net === 'z2m' && data ? Math.floor((Date.now() - Date.parse(data.fetched)) / 86400000) : 0;
     this._maxHops = s.maxHops;
     const count = (f) => all.filter((n) => this._flag(n, f)).length;
     this._computeKeep(model);
@@ -886,17 +1059,38 @@ class ZigbeeMeshCard extends HTMLElement {
     root.getElementById('stats').innerHTML = `${fchip('router', s.routers, t.routers)}${fchip('end', s.endDevices, t.endDevices)}
       ${s.maxHops ? fchip('far', s.maxHops, t.maxHops) : ''}${fchip('weak', s.weak, t.weak)}${fchip('orphan', s.orphans, t.noParent)}
       ${fchip('off', count('off'), t.unavailable.toLowerCase(), true)}${fchip('low', count('low'), t.lowBatt, true)}
+      ${ageDays >= 7 ? `<span class="chip old" title="${esc(t.scanNote)}">${esc(t.oldScan.replace('{d}', ageDays))}</span>` : ''}
       ${st.error ? `<span class="chip err">${esc(st.error)}</span>` : ''}`;
     const scroll = [view.scrollLeft, view.scrollTop];
     const html = this._view === 'tree' ? this._renderTree(model) : this._view === 'radial' ? this._renderRadial(model) : this._renderList(model);
-    const zoom = this._view === 'list' ? '' : `<div class="zoom" title="${this._config.wheel_zoom ? t.zoomHint : ''}"><button data-zoom="out" title="${t.zoomOut}">−</button><button data-zoom="in" title="${t.zoomIn}">+</button></div>`;
+    const zoom = this._view === 'list' ? '' : `<div class="zoom" title="${this._config.wheel_zoom ? t.zoomHint : ''}"><button data-zoom="fit" title="${t.fit}">⤢</button><button data-zoom="out" title="${t.zoomOut}">−</button><button data-zoom="in" title="${t.zoomIn}">+</button></div>`;
     view.classList.toggle('pan', this._view !== 'list' && !!this._config.wheel_zoom);
+    const focused = root.activeElement?.closest?.('[data-id]')?.dataset.id;
     view.innerHTML = zoom + html;
     [view.scrollLeft, view.scrollTop] = scroll;
     this._renderInfo(model);
     this._fit();
+    const byId = (id) => view.querySelector(`[data-id="${CSS.escape(id)}"]`);
+    if (focused) byId(focused)?.focus({preventScroll: true});
+    // Open with the coordinator in view (a big tree is taller than the card).
+    if (this._center) {
+      const rootEl = byId(model.root.id);
+      if (this._view === 'list') { view.scrollTop = 0; this._center = false; }
+      else if (rootEl && this._scrollTo(rootEl, false, this._view === 'tree')) this._center = false;
+    }
+    // Search: count the matches, mark the current one, Enter steps through them.
+    const qn = root.getElementById('qn');
+    const hits = this._q ? [...view.querySelectorAll('[data-id]')].filter((el) => { const n = model.nodes.get(el.dataset.id); return n && this._matches(n); }) : [];
+    if (hits.length) {
+      this._mi = ((this._mi || 0) % hits.length + hits.length) % hits.length;
+      hits[this._mi].classList.add('cur');
+      if (this._jump) this._scrollTo(hits[this._mi]);
+    }
+    this._jump = false;
+    qn.textContent = !this._q ? '' : hits.length ? `${this._mi + 1}/${hits.length}` : t.noMatch;
   }
 
+  _linkCls(p, c) { return !this._path ? '' : this._path.has(p.id) && this._path.has(c.id) ? 'path' : 'dim'; }
   _orphans(model) { return this._keep ? model.orphans.filter((n) => this._keep.has(n.id)) : model.orphans; }
 
   _renderInfo(model) {
@@ -912,16 +1106,33 @@ class ZigbeeMeshCard extends HTMLElement {
         <span class="m">${t.via} ${parent ? esc(parent.name) : t.unknownParent}</span>` : ''}
       ${this._batt(n) ? this._battHtml(this._batt(n)) : ''}
       ${n.children.length ? `<span class="m">${n.children.length} ${t.connected}</span>` : ''}
-      ${n.available === false ? `<span class="err">${t.unavailable}</span>` : ''}
+      ${this._off(n) ? `<span class="err">${t.unavailable}</span>` : ''}
       <span class="acts">
         ${n.children.length && this._view !== 'list' ? `<button class="btn" data-act="toggle">${this._collapsed.has(n.id) ? t.expand : t.collapse}</button>` : ''}
         ${n.haDevice ? `<button class="btn" data-act="open" data-dev="${esc(n.haDevice)}">${t.open}</button>` : ''}
       </span></div>`;
   }
 
+  // Text width in px for the card's font (one shared canvas).
+  _tw(s, px) {
+    if (!this._mctx) this._mctx = document.createElement('canvas').getContext('2d');
+    const font = `${px}px ${getComputedStyle(this).fontFamily || 'sans-serif'}`;
+    if (this._mctx.font !== font) this._mctx.font = font;
+    return this._mctx.measureText(s).width;
+  }
+  _fitPx(s, max, px) {
+    if (this._tw(s, px) <= max) return s;
+    while (s.length > 4 && this._tw(s + '…', px) > max) s = s.slice(0, -1);
+    return s.trimEnd() + '…';
+  }
+
   _renderTree(model) {
     const t = this._t, Z = this._zoom;
-    const COL = 245, ROW = 30, W = 205, H = 24, PAD = 12;
+    const ROW = 30, H = 24, PAD = 12, TEXT_X = 22, LQI_W = 34;
+    const moreOf = (n) => (this._isCollapsed(n) && n.children.length ? ` +${this._count(n)}` : '');
+    // Boxes as wide as the longest name (within limits), so similar names stay distinguishable.
+    const widest = Math.max(...[...model.nodes.values()].map((n) => this._tw(n.name + moreOf(n), 12)));
+    const W = Math.round(Math.min(320, Math.max(205, widest + TEXT_X + LQI_W + 8))), COL = W + 40;
     let slot = 0;
     const pos = new Map();
     const place = (n, depth) => {
@@ -940,11 +1151,11 @@ class ZigbeeMeshCard extends HTMLElement {
     let links = '', boxes = '';
     const box = (n) => {
       const p = pos.get(n.id);
-      const more = this._isCollapsed(n) && n.children.length ? ` +${this._count(n)}` : '';
-      return `<g class="${this._cls(n)}" data-id="${esc(n.id)}" transform="translate(${p.x},${p.y})">
+      const more = moreOf(n);
+      return `<g class="${this._cls(n)}" data-id="${esc(n.id)}" transform="translate(${p.x},${p.y})" tabindex="0" role="button" aria-label="${esc(n.name)}">
         <rect width="${W}" height="${H}" rx="7"/>
         <circle cx="12" cy="${H / 2}" r="${n.type === 'EndDevice' ? 3.5 : 5}" fill="${this._color(n)}"/>
-        <text x="22" y="${H / 2 + 4}">${esc(fit(n.name, more ? 19 : 23) + more)}</text>
+        <text x="${TEXT_X}" y="${H / 2 + 4}">${esc(this._fitPx(n.name, W - TEXT_X - LQI_W - this._tw(more, 12), 12) + more)}</text>
         ${n.linkLqi != null ? `<text class="lqi" x="${W - 6}" y="${H / 2 + 4}" text-anchor="end">${n.linkLqi}</text>` : ''}
         <title>${esc(n.name)}</title></g>`;
     };
@@ -953,7 +1164,7 @@ class ZigbeeMeshCard extends HTMLElement {
       for (const c of this._kids(n)) {
         const q = pos.get(c.id);
         const x1 = p.x + W, y1 = p.y + H / 2, x2 = q.x, y2 = q.y + H / 2, mx = (x1 + x2) / 2;
-        links += `<path class="link ${lqiClass(c.linkLqi)}" d="M${x1},${y1} C${mx},${y1} ${mx},${y2} ${x2},${y2}"/>`;
+        links += `<path class="link ${lqiClass(c.linkLqi)} ${this._linkCls(n, c)}" d="M${x1},${y1} C${mx},${y1} ${mx},${y2} ${x2},${y2}"/>`;
         walk(c);
       }
       boxes += box(n);
@@ -969,15 +1180,8 @@ class ZigbeeMeshCard extends HTMLElement {
 
   _renderRadial(model) {
     const t = this._t, MAXC = 26;
-    if (!this._mctx) this._mctx = document.createElement('canvas').getContext('2d');
-    const mctx = this._mctx;
-    mctx.font = `11px ${getComputedStyle(this).fontFamily || 'sans-serif'}`;
-    const tw = (s) => mctx.measureText(s).width;
-    const fitPx = (s, max) => {
-      if (tw(s) <= max) return s;
-      while (s.length > 4 && tw(s + '…') > max) s = s.slice(0, -1);
-      return s.trimEnd() + '…';
-    };
+    const tw = (s) => this._tw(s, 11);
+    const fitPx = (s, max) => this._fitPx(s, max, 11);
     const leaves = (n) => { const k = this._kids(n); return k.length ? k.reduce((s, c) => s + leaves(c), 0) : 1; };
     const depthOf = (n) => { const k = this._kids(n); return k.length ? 1 + Math.max(...k.map(depthOf)) : 0; };
     const maxDepth = depthOf(model.root);
@@ -1021,7 +1225,7 @@ class ZigbeeMeshCard extends HTMLElement {
         const q = pos.get(c.id);
         const [x2, y2] = xy(q);
         const [mx, my] = xy({a: q.a, r: p.r});
-        links += `<path class="link ${lqiClass(c.linkLqi)}" d="M${x1},${y1} Q${mx},${my} ${x2},${y2}"><title>${esc(c.name)} · LQI ${c.linkLqi ?? '?'}</title></path>`;
+        links += `<path class="link ${lqiClass(c.linkLqi)} ${this._linkCls(n, c)}" d="M${x1},${y1} Q${mx},${my} ${x2},${y2}"><title>${esc(c.name)} · LQI ${c.linkLqi ?? '?'}</title></path>`;
         walk(c);
       }
       const r = n.type === 'Coordinator' ? 11 : n.type === 'Router' ? 7 : 4.5;
@@ -1031,9 +1235,9 @@ class ZigbeeMeshCard extends HTMLElement {
       const label = n.type === 'Coordinator' ? '' : `<text transform="rotate(${flip ? deg + 180 : deg})" x="${flip ? -(p.r + 10) : p.r + 10}" y="4"
         text-anchor="${flip ? 'end' : 'start'}" class="rl">${esc(fitPx(fit(n.name, MAXC), Math.max(50, room(p.d) - tw(more))) + more)}</text>`;
       const hl = this._matches(n) || this._selected === n.id || this._hlFlag(n);
-      dots += `<g class="${this._cls(n)}" data-id="${esc(n.id)}">
+      dots += `<g class="${this._cls(n)}" data-id="${esc(n.id)}" tabindex="0" role="button" aria-label="${esc(n.name)}">
         ${hl ? `<circle cx="${x1}" cy="${y1}" r="${r + 6}" fill="${this._selected === n.id ? 'var(--primary-color)' : 'var(--zmc-hl)'}" opacity=".45"/>` : ''}
-        ${n.available === false ? `<circle cx="${x1}" cy="${y1}" r="${r + 4}" fill="var(--zmc-bad)" fill-opacity=".18" stroke="var(--zmc-bad)" stroke-width="1.5"/>` : ''}
+        ${this._off(n) ? `<circle cx="${x1}" cy="${y1}" r="${r + 4}" fill="var(--zmc-bad)" fill-opacity=".18" stroke="var(--zmc-bad)" stroke-width="1.5"/>` : ''}
         <circle cx="${x1}" cy="${y1}" r="${r}" fill="${this._color(n)}" stroke="var(--card-background-color)" stroke-width="2"/>${label}
         <title>${esc(n.name)}</title></g>`;
     };
@@ -1053,10 +1257,10 @@ class ZigbeeMeshCard extends HTMLElement {
       const kids = shown.length;
       const open = !this._isCollapsed(n);
       const pct = n.linkLqi != null ? Math.round((n.linkLqi / 255) * 100) : 0;
-      return `<div class="row ${this._matches(n) ? 'hl' : ''} ${n.available === false ? 'off' : ''} ${this._selected === n.id ? 'sel' : ''}" data-id="${esc(n.id)}">
+      return `<div class="row ${this._matches(n) ? 'hl' : ''} ${this._off(n) ? 'off' : ''} ${this._selected === n.id ? 'sel' : ''}" data-id="${esc(n.id)}" tabindex="0" role="button" aria-label="${esc(n.name)}">
           <div class="nm"><span class="tw">${kids ? (open ? '▾' : '▸') : ''}</span>
             <i class="dot" style="background:${this._color(n)}${n.type === 'EndDevice' ? ';width:7px;height:7px' : ''}"></i>
-            <span class="t" ${n.available === false ? 'style="text-decoration:line-through;color:var(--secondary-text-color)"' : ''}>${esc(n.name)}</span>
+            <span class="t" ${this._off(n) ? 'style="text-decoration:line-through;color:var(--secondary-text-color)"' : ''}>${esc(n.name)}</span>
             ${n.area ? `<span class="area">${esc(n.area)}</span>` : ''}${kids ? `<span class="badge">${kids}</span>` : ''}</div>
           <div class="meta">${n.type !== 'Coordinator'
             ? `${this._battHtml(this._batt(n))}<span class="hoptxt">${n.hops ?? '?'} ${hopWord(t, n.hops)} ·</span><span class="lq">${n.linkLqi ?? '–'}</span><span class="bar"><i class="bg-${lqiClass(n.linkLqi)}" style="width:${pct}%"></i></span>`

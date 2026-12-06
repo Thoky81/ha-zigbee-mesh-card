@@ -410,6 +410,8 @@ const STYLE = `
   .view.pan svg{cursor:grab}
   .view.panning{user-select:none;-webkit-user-select:none}
   svg text{user-select:text;-webkit-user-select:text}
+  svg.selone text{user-select:none;-webkit-user-select:none}
+  svg.selone .selme text{user-select:text;-webkit-user-select:text}
   .view.panning svg,.view.panning svg .node{cursor:grabbing}
   .msg{padding:24px 16px;color:var(--secondary-text-color);text-align:center}
   .err{color:var(--error-color)}
@@ -885,6 +887,14 @@ class ZigbeeMeshCard extends HTMLElement {
 
   // Mouse drag pans the drawing (touch keeps native scrolling).
   _onPointerDown(e) {
+    // A text selection in an SVG runs on into the labels of other devices: keep it inside the device it starts on.
+    const svg = e.target.closest?.('svg');
+    if (svg) {
+      svg.querySelectorAll('.selme').forEach((g) => g.classList.remove('selme'));
+      const g = e.target.closest('[data-id]');
+      svg.classList.toggle('selone', !!g);
+      g?.classList.add('selme');
+    }
     if (e.pointerType !== 'mouse' || e.button !== 0 || this._view === 'list' || !this._config.wheel_zoom) return;
     if (e.target.closest('.zoom') || !e.target.closest('svg')) return;
     if (e.target.closest('.node, text')) return; // drag on a device or label selects text

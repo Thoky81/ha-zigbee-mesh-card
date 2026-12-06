@@ -456,6 +456,12 @@ const STYLE = `
   .area{color:var(--secondary-text-color);font-size:12px;white-space:nowrap}
   .badge{font-size:10px;padding:1px 5px;border-radius:4px;border:1px solid var(--divider-color);color:var(--secondary-text-color)}
   .dot{width:10px;height:10px;border-radius:50%;display:inline-block;flex:none}
+  .orph{border-top:1px solid var(--divider-color);padding:6px 14px;font-size:12px;color:var(--secondary-text-color);max-height:64px;overflow:auto;display:flex;flex-wrap:wrap;gap:4px 6px;align-items:center}
+  .orph[hidden]{display:none}
+  .orph .on{padding:1px 7px;border-radius:10px;border:1px solid var(--divider-color);color:var(--primary-text-color);cursor:pointer}
+  .orph .on.off{border-color:var(--zmc-bad);color:var(--zmc-bad)}
+  .orph .on.hl{background:var(--zmc-hl)}
+  .orph .on.sel{border-color:var(--primary-color);box-shadow:0 0 0 1px var(--primary-color)}
   .grp{font-size:13px;color:var(--secondary-text-color);margin:12px 6px 4px;font-weight:600}
   .info{border-top:1px solid var(--divider-color);padding:10px 14px;display:flex;flex-wrap:wrap;gap:4px 14px;align-items:center;font-size:13px}
   .info b{font-size:14px}
@@ -731,6 +737,7 @@ class ZigbeeMeshCard extends HTMLElement {
         </div>
         <div class="stats" id="stats"></div>
         <div class="view" id="view"></div>
+        <div class="orph" id="orph"></div>
         <div id="info"></div>
         <div class="foot"><div class="legend">
           <span>LQI</span><span><i class="sw bg-good"></i>≥150</span><span><i class="sw bg-ok"></i>90–149</span>
@@ -769,6 +776,10 @@ class ZigbeeMeshCard extends HTMLElement {
       this._render();
     });
     root.getElementById('info').addEventListener('click', (e) => this._onInfoClick(e));
+    root.getElementById('orph').addEventListener('click', (e) => {
+      const el = e.target.closest('[data-id]'); if (!el) return;
+      this._selected = this._selected === el.dataset.id ? null : el.dataset.id; this._render();
+    });
   }
 
   /* ----- interaction ----- */
@@ -1068,6 +1079,7 @@ class ZigbeeMeshCard extends HTMLElement {
     const focused = root.activeElement?.closest?.('[data-id]')?.dataset.id;
     view.innerHTML = zoom + html;
     [view.scrollLeft, view.scrollTop] = scroll;
+    this._renderOrphans(model);
     this._renderInfo(model);
     this._fit();
     const byId = (id) => view.querySelector(`[data-id="${CSS.escape(id)}"]`);
@@ -1245,9 +1257,16 @@ class ZigbeeMeshCard extends HTMLElement {
     const size = R * 2;
     const base = Math.min(size, 900);
     const px = Math.round(base * this._zoom);
-    const orphans = this._orphans(model);
-    return `<svg class="zsvg" data-bw="${base}" data-bh="${base}" width="${px}" height="${px}" viewBox="${-R} ${-R} ${size} ${size}" style="display:block;margin:auto">${rings}${links}${dots}</svg>
-      ${orphans.length ? `<div class="grp">${t.noParentTitle} (${orphans.length}): <span style="font-weight:400">${orphans.map((n) => esc(n.name)).join(', ')}</span></div>` : ''}`;
+    return `<svg class="zsvg" data-bw="${base}" data-bh="${base}" width="${px}" height="${px}" viewBox="${-R} ${-R} ${size} ${size}" style="display:block;margin:auto">${rings}${links}${dots}</svg>`;
+  }
+
+  // The radial layout has no room for devices without a parent: list them in a fixed strip under the drawing.
+  _renderOrphans(model) {
+    const el = this.shadowRoot.getElementById('orph');
+    const orphans = this._view === 'radial' ? this._orphans(model) : [];
+    el.hidden = !orphans.length;
+    el.innerHTML = orphans.length ? `<b>${this._t.noParentTitle} (${orphans.length}):</b> ${orphans.map((n) =>
+      `<span class="on ${this._selected === n.id ? 'sel' : ''} ${this._matches(n) ? 'hl' : ''} ${this._off(n) ? 'off' : ''}" data-id="${esc(n.id)}" tabindex="0" role="button">${esc(n.name)}</span>`).join('')}` : '';
   }
 
   _renderList(model) {

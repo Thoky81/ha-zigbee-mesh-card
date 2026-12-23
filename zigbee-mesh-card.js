@@ -8,7 +8,7 @@
  *    A scan takes minutes, so the last result is cached in the browser.
  */
 (() => {
-const VERSION = '1.2.0';
+const VERSION = '1.3.0';
 const TAG = 'zigbee-mesh-card';
 const VIEWS = ['tree', 'radial', 'list'];
 const DEFAULTS = {
@@ -50,6 +50,7 @@ const STRINGS = {
     noZha: "ZHA isn't set up in this Home Assistant.",
     noMqtt: "Zigbee2MQTT needs the MQTT integration, which isn't set up in this Home Assistant.",
     oldScan: 'Z2M scan is {d} days old',
+    scanInterrupted: 'Scan interrupted: the connection to Home Assistant was lost. Press Scan again.',
   },
   sk: {
     title: 'Zigbee sieť', tree: 'Strom', radial: 'Kruh', list: 'Zoznam',
@@ -69,6 +70,7 @@ const STRINGS = {
     noZha: 'ZHA nie je v tomto Home Assistante nastavené.',
     noMqtt: 'Zigbee2MQTT potrebuje integráciu MQTT, ktorá v tomto Home Assistante nie je nastavená.',
     oldScan: 'Sken Z2M je starý {d} dní',
+    scanInterrupted: 'Sken bol prerušený: spojenie s Home Assistantom sa stratilo. Stlačte Skenovať znova.',
   },
   cs: {
     title: 'Zigbee síť', tree: 'Strom', radial: 'Kruh', list: 'Seznam',
@@ -88,6 +90,7 @@ const STRINGS = {
     noZha: 'ZHA není v tomto Home Assistantu nastavené.',
     noMqtt: 'Zigbee2MQTT potřebuje integraci MQTT, která v tomto Home Assistantu není nastavená.',
     oldScan: 'Sken Z2M je {d} dní starý',
+    scanInterrupted: 'Sken byl přerušen: spojení s Home Assistantem se ztratilo. Stiskněte Skenovat znovu.',
   },
 };
 
@@ -97,6 +100,7 @@ const fit = (s, max) => (s.length > max ? s.slice(0, max - 1) + '…' : s);
 const store = {
   get(k) { try { return localStorage.getItem(k); } catch (e) { return null; } },
   set(k, v) { try { localStorage.setItem(k, v); } catch (e) { /* private mode or full */ } },
+  del(k) { try { localStorage.removeItem(k); } catch (e) { /* private mode */ } },
 };
 
 /* ---------------- tree building (see README: how the tree is built) ---------------- */
@@ -270,8 +274,17 @@ function scanZ2m(hass, base, onTick) {
   return new Promise(async (resolve, reject) => {
     const transaction = `zmc-${Date.now().toString(36)}`;
     const started = Date.now();
-    let unsub = null, timer = null, ticker = null;
-    const finish = (fn, arg) => { clearTimeout(timer); clearInterval(ticker); if (unsub) unsub(); fn(arg); };
+    let unsub = null, timer = null, ticker = null, done = false;
+    const conn = hass.connection;
+    // A dropped WebSocket (HA restart, phone locked or backgrounded, network switch) loses the answer.
+    const onDrop = () => finish(reject, Object.assign(new Error('interrupted'), {code: 'scan_interrupted'}));
+    const finish = (fn, arg) => {
+      if (done) return;
+      done = true; clearTimeout(timer); clearInterval(ticker); conn.removeEventListener?.('disconnected', onDrop);
+      if (unsub) { try { unsub()?.catch?.(() => {}); } catch (e) { /* socket already gone */ } }
+      fn(arg);
+    };
+    conn.addEventListener?.('disconnected', onDrop);
     try {
       unsub = await hass.connection.subscribeMessage((msg) => {
         let p;
@@ -280,10 +293,12 @@ function scanZ2m(hass, base, onTick) {
         if (p.status !== 'ok') return finish(reject, new Error(p.error || 'Z2M networkmap failed'));
         finish(resolve, p.data.value);
       }, {type: 'mqtt/subscribe', topic: `${base}/bridge/response/networkmap`});
+      if (done) { try { unsub()?.catch?.(() => {}); } catch (e) { /* gone */ } return; }
       await hass.callService('mqtt', 'publish', {
         topic: `${base}/bridge/request/networkmap`,
         payload: JSON.stringify({type: 'raw', routes: false, transaction}),
       });
+      if (done) return;
       ticker = setInterval(() => onTick(Math.round((Date.now() - started) / 1000)), 1000);
       timer = setTimeout(() => finish(reject, new Error('Z2M networkmap timed out')), Z2M_SCAN_TIMEOUT_MS);
     } catch (e) {
@@ -674,6 +689,13 @@ class ZigbeeMeshCard extends HTMLElement {
     if (cached) {
       try { this._setData('z2m', JSON.parse(cached)); } catch (e) { /* stale cache format */ }
     }
+    // A scan marker without a newer result: the page was rebuilt (app reconnect, reload) while scanning.
+    const started = Number(store.get(`${this._key}:z2m-scan`));
+    if (started) {
+      store.del(`${this._key}:z2m-scan`);
+      const fetched = Date.parse(this._data.z2m?.fetched || '') || 0;
+      if (fetched < started && Date.now() - started < Z2M_SCAN_TIMEOUT_MS * 2) this._status.z2m = {error: this._t.scanInterrupted};
+    }
     this._render();
   }
 
@@ -697,6 +719,7 @@ class ZigbeeMeshCard extends HTMLElement {
 
   async _scanZ2m() {
     this._status.z2m = {busy: true, secs: 0};
+    store.set(`${this._key}:z2m-scan`, String(Date.now()));
     this._render();
     try {
       const value = await scanZ2m(this._hass, this._config.z2m_base_topic, (secs) => {
@@ -709,8 +732,9 @@ class ZigbeeMeshCard extends HTMLElement {
       store.set(`${this._key}:z2m-cache`, JSON.stringify(data));
       this._status.z2m = {};
     } catch (e) {
-      this._status.z2m = {error: this._wsError(e)};
+      this._status.z2m = {error: e?.code === 'scan_interrupted' ? this._t.scanInterrupted : this._wsError(e)};
     }
+    store.del(`${this._key}:z2m-scan`);
     this._render();
   }
 

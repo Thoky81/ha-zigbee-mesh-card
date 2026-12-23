@@ -96,7 +96,7 @@ wheel_zoom: true          # false = the mouse wheel scrolls the page as usual
 Everything goes through Home Assistant, so the dashboard needs no Zigbee2MQTT token.
 
 - **ZHA:** the `zha/devices` WebSocket command (neighbor tables with relationship and LQI, and routing tables). Loads when the card opens.
-- **Zigbee2MQTT:** the card publishes `<base_topic>/bridge/request/networkmap` (`type: raw`, `routes: false`) with `mqtt.publish` and reads the answer through the WebSocket `mqtt/subscribe` command. Press **Scan** to run one. A scan takes a few minutes on a large network (about 3 minutes for 170 devices); the network keeps working meanwhile. The last result is cached in the browser.
+- **Zigbee2MQTT:** the card publishes `<base_topic>/bridge/request/networkmap` (`type: raw`, `routes: false`) with `mqtt.publish` and reads the answer through the WebSocket `mqtt/subscribe` command. Press **Scan** to run one. A scan takes a few minutes on a large network (about 3 minutes for 170 devices); the network keeps working meanwhile. Keep the card open until it finishes: if the connection to Home Assistant drops during the scan (Home Assistant restarts, the phone locks, the app reconnects), the card says the scan was interrupted, and you press **Scan** again. The last result is cached in the browser. A map loaded on the Zigbee2MQTT frontend's own Network map page is not picked up by the card.
 - **Names and areas:** the Home Assistant device registry.
 - **Availability:** from the network data, then live from the device's own ZHA or MQTT entities: a device whose entities are all unavailable counts as offline.
 - **Battery level:** the device's own `sensor` with `device_class: battery` (or a battery-low `binary_sensor`).
